@@ -139,7 +139,9 @@ test('o lembrete personalizado do mês anterior fica guardado sem criar despesas
   await goToScreen(page,'Pagamentos recorrentes');
   await page.getByRole('button',{name:'Novo recorrente'}).click();
   await d(page).getByLabel('Nome',{exact:true}).fill('Seguro fictício');
-  await chooseDate(d(page), `${period.slice(0,4)}-12-07`, 'Data de referência');
+  const referenceYear=await page.evaluate(()=>new Date().getFullYear());
+  const referenceDate=`${referenceYear}-12-07`;
+  await chooseDate(d(page),referenceDate,'Data de referência');
   await d(page).getByLabel('Periodicidade').selectOption('annual');
   await d(page).getByLabel('Lembrete no painel (opcional)').fill('Renegociar seguro auto');
   await d(page).getByLabel('Dias de antecedência').fill('30');
@@ -148,9 +150,9 @@ test('o lembrete personalizado do mês anterior fica guardado sem criar despesas
   await page.reload();
   const notes=page.getByRole('region',{name:'Lembretes de pagamentos'});
   await expect(notes).toContainText('Renegociar seguro auto');
-  await expect(notes).toContainText('07/12/');
+  await expect(notes).toContainText(`07/12/${period.slice(0,4)}`);
   const {state}=await (await finance.read(period)).json();
-  expect(state.recurring.find((r:{name:string})=>r.name==='Seguro fictício')).toMatchObject({reminderText:'Renegociar seguro auto',reminderDays:30});
+  expect(state.recurring.find((r:{name:string})=>r.name==='Seguro fictício')).toMatchObject({date:referenceDate,reminderText:'Renegociar seguro auto',reminderDays:30});
   expect(state.months[period].events).toEqual([]);
   expect(state.months[period].lines.map((line:{name:string})=>line.name)).not.toContain('Seguro fictício');
 });
