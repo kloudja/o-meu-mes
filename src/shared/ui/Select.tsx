@@ -121,6 +121,7 @@ export function Choice({
             if (!open) showAll();
           }}
           onChange={(e) => {
+            onChange('');
             setFilter(e.target.value);
             setHighlight(-1);
             setOpen(true);

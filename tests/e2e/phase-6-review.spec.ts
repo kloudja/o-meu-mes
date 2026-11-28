@@ -153,6 +153,7 @@ test('compra vazia, prévia 40 → 60, erros no campo e recibo de pagamento',asy
   await source.fill('Santander');
   await save();
   await invalid(source,/origem do dinheiro na lista/);
+  expect((await snapshot(finance,period)).state.months[period].events).toHaveLength(0);
   await expect(amount(page)).toHaveValue('40');
   await expect(amount(page)).toHaveAttribute('aria-invalid','false');
   await source.fill('ActivoBank A');
@@ -228,6 +229,7 @@ test('reserva homónima selecionada no cartão mantém o ID e a falta fica visí
   await source.fill('Moey!');
   await confirm(page).click();
   await invalid(source,/origem do dinheiro na lista/);
+  expect((await snapshot(finance,period)).state.months[period].events).toHaveLength(0);
   await expect(amount(page)).toHaveValue('10');
   await source.fill('Moey! A');
   await dialog(page).getByRole('option',{name:'Moey! A',exact:true}).click();
