@@ -95,7 +95,9 @@ export function Choice({
     <div
       className="choice"
       onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget)) close();
+        if (e.currentTarget.contains(e.relatedTarget)) return;
+        if (filter !== null) onChange('');
+        close();
       }}
     >
       <label htmlFor={id}>{label}</label>
@@ -121,7 +123,6 @@ export function Choice({
             if (!open) showAll();
           }}
           onChange={(e) => {
-            onChange('');
             setFilter(e.target.value);
             setHighlight(-1);
             setOpen(true);
