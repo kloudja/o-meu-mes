@@ -142,20 +142,24 @@ export function SharingPanel({
         ))}
       {view && (
         <>
-          <p>
-            <strong>{view.name}</strong> · {view.shared ? 'Espaço partilhado' : 'Espaço privado'} ·{' '}
-            {titles[view.role]}
-          </p>
-          <h3>Membros</h3>
-          <ul className="share-list">
+          <dl className="share-space-details">
+            <div>
+              <dt>Nome do espaço</dt>
+              <dd>{view.name}</dd>
+            </div>
+            <div>
+              <dt>Privacidade</dt>
+              <dd>{view.shared ? 'Espaço partilhado' : 'Espaço privado'}</dd>
+            </div>
+          </dl>
+          <h3 id={label + '-members'}>Membros</h3>
+          <ul className="share-list" role="list" aria-labelledby={label + '-members'}>
             {view.members.map((member) => (
               <li key={member.id}>
                 <div>
                   <strong>{member.name}</strong>{' '}
-                  <span>
-                    · {titles[member.role]}
-                    {member.id === account ? ' (tu)' : ''}
-                  </span>
+                  {member.id === account && <span className="share-member-self">tu</span>}
+                  <span className="share-member-role">{titles[member.role]}</span>
                 </div>
                 {owner && member.role !== 'owner' && (
                   <div className="share-row-actions">

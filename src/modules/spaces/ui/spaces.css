@@ -21,6 +21,13 @@
 .auth-main>.space-sharing{max-width:760px;margin-inline:auto}
 .space-sharing h3{margin-block:20px 6px}
 .space-sharing p{max-width:68ch;margin-block:6px 12px}
+.share-space-details{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:var(--space-3) var(--space-6);margin:var(--space-3) 0 0;padding:var(--space-4);border:1px solid var(--line);border-radius:var(--radius);background:var(--paper)}
+.share-space-details>div{display:block;padding:0;border:0;font-size:13px}
+.share-space-details dd{margin-top:var(--space-1);font-size:14px;text-align:start;white-space:normal;overflow-wrap:anywhere}
+.share-space-details>div:first-child dd{font-size:17px;font-weight:650}
+.share-member-self{display:inline-block;padding:0 6px;border-radius:4px;background:var(--green-soft);color:var(--green);font-size:12px;font-weight:600}
+.share-member-role{display:block;color:var(--muted);font-size:13px}
+@media(max-width:550px){.share-space-details{grid-template-columns:minmax(0,1fr)}}
 .share-form{max-width:420px;margin-block:12px 20px}
 .share-list{list-style:none;padding:0;margin:0;display:grid;gap:6px}
 .share-list li{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--line);overflow-wrap:anywhere}
