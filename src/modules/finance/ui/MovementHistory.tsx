@@ -231,11 +231,17 @@ export function MovementHistory({
                     <dl className="history-amounts">
                       <div>
                         <dt>Montante anterior</dt>
-                        <dd>{reconciliation?.calculated == null ? 'Indisponível' : money(reconciliation.calculated)}</dd>
+                        <dd>
+                          {reconciliation?.calculated == null
+                            ? 'Indisponível'
+                            : money(reconciliation.calculated)}
+                        </dd>
                       </div>
                       <div>
                         <dt>Montante final</dt>
-                        <dd>{reconciliation?.observed == null ? 'Indisponível' : money(reconciliation.observed)}</dd>
+                        <dd>
+                          {reconciliation?.observed == null ? 'Indisponível' : money(reconciliation.observed)}
+                        </dd>
                       </div>
                     </dl>
                     {adjustment != null && <small>Diferença aplicada ao saldo · {money(adjustment)}</small>}
@@ -251,7 +257,9 @@ export function MovementHistory({
                       .join(' · ')}
                   </small>
                 )}
-                {!!e.reserveShortfall?.unassigned && <small>{money(e.reserveShortfall.unassigned)} por atribuir a uma origem</small>}
+                {!!e.reserveShortfall?.unassigned && (
+                  <small>{money(e.reserveShortfall.unassigned)} por atribuir a uma origem</small>
+                )}
                 {!isAmountUpdate && (
                   <span>
                     {money(
