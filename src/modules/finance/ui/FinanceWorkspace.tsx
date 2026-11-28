@@ -58,7 +58,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
   },[space,memory,s.selected,screen,modal,values,busy,uncertain]);
   const [errorCode,setErrorCode]=useState('');
   const [errorAttempt,setErrorAttempt]=useState(0);
-  const [catalogSearch,setCatalogSearch]=useState({account:'',category:''});
+  const [catalogSearch,setCatalogSearch]=useState('');
   const [receipt,setReceipt]=useState<(PaymentReceipt&{expiresAt:number})|null>(null);
   const pendingReceipt=useRef<PaymentReceipt|null>(null);
   const pendingRemainderSaving=useRef<RemainderSaving|null>(null);
@@ -527,7 +527,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
     showRemainderSaving();
   }catch(e){if(e instanceof DomainError)pendingRemainderSaving.current=null;if(!reportConflict(e)){setError((e as Error).message);setGlobalError((e as Error).message);}}}
   function navigate(next:Screen,target?:string,block:ScrollLogicalPosition='start'){
-    setFundingOpen(false);setExpandedMetric(null);setPlanView(defaultMovementView);setScreen(next);setSearch('');setCatalogSearch({account:'',category:''});setNotice('');
+    setFundingOpen(false);setExpandedMetric(null);setPlanView(defaultMovementView);setScreen(next);setSearch('');setCatalogSearch('');setNotice('');
     if(!conflict)setGlobalError('');
     window.scrollTo({top:0});
     if(target)requestAnimationFrame(()=>{
@@ -545,6 +545,29 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
       account.archived?'Conta reativada.':'Conta desativada. Os registos guardados continuam disponíveis.');
   }
   const accountBadge=(id:string)=><span className="account-badge"><i aria-hidden="true" style={{background:accountColor(s.accounts.find(a=>a.id===id)?.color??'#aaa')}}/>{nameOf(id)}</span>;
+  function renderCatalog(type:'account'|'category'){
+    const isAccount=type==='account';
+    const label=isAccount?'contas':'categorias';
+    const items=isAccount?s.accounts:s.categories;
+    const visible=items.filter(item=>matchesText(item.name,catalogSearch)).sort((a,b)=>compareNames(a.name,b.name));
+    const disabled=readOnly||busy||uncertain||conflict;
+    return <section className={isAccount?'panel':'panel categories-catalog'} aria-label={`Catálogo de ${label}`}>
+      {isAccount&&<div className="section-top"><h2>Contas</h2><button className="text-button" disabled={disabled} onClick={()=>open(type)}><Icon name="plus" size={16}/>Adicionar</button></div>}
+      <SearchField key={type} className="catalog-search" label={`Pesquisar ${label}`} placeholder="Pesquisar…" value={catalogSearch} onChange={setCatalogSearch}/>
+      {!items.length?<div className="empty">Ainda sem {label}</div>:!visible.length?<EmptySearch onClear={()=>setCatalogSearch('')}/>:visible.map(item=>
+        <div className="catalog-row" key={item.id}>
+          <span>{isAccount?accountBadge(item.id):item.name}{item.archived&&<small> · {isAccount?'Desativada':'Arquivada'}</small>}</span>
+          <div>
+            <button className="text-button" disabled={disabled} onClick={()=>open(type,{id:item.id})}>Editar</button>
+            <button className="text-button muted" disabled={disabled} onClick={()=>isAccount
+              ?toggleAccount(s.accounts.find(account=>account.id===item.id)!)
+              :safe({type:'category',category:{...item,archived:!item.archived}},item.archived?'Categoria reativada.':'Categoria arquivada. Referências preservadas.')}
+            >{item.archived?'Reativar':isAccount?'Desativar':'Arquivar'}</button>
+          </div>
+        </div>
+      )}
+    </section>;
+  }
   const canRegisterLine=(l:Line)=>l.kind==='saving'?(pending(m,l)??0)>0:!completed(m,l.id);
   const status=(l:Line)=>completed(m,l.id)?(l.kind==='expense'?'Concluída':'Concluído'):
     l.plan!=null&&realized(m,l.id)>l.plan?'Excesso':realized(m,l.id)>0&&pending(m,l)!==0?'Parcial':l.plan==null?'Valor por indicar':l.plan===0?'Previsto a zero':pending(m,l)===0?(l.kind==='saving'?'Objetivo atingido':l.variable?'Orçamento atingido':'Valor previsto atingido'):'Por realizar';
@@ -737,7 +760,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
       {uncertain&&<div className="callout" role="alert"><p>Confirmação por verificar · {store.pendingPeriod}.</p><button className="button" disabled={busy} onClick={retryPending}>Verificar confirmação</button></div>}
       {globalError&&<div id="workspace-error" className="form-error" role="alert"><p>{globalError}</p>{conflict&&<button className="button" onClick={reloadAfterConflict}>Recarregar para voltar a editar</button>}</div>}
       {notice&&<div className="toast" role="status"><Icon name="check" size={18}/><span>{notice}</span><button aria-label="Fechar mensagem" className="icon-button" onClick={()=>setNotice('')}><Icon name="close" size={16}/></button></div>}
-      <div className="page-heading">
+      <div className={screen==='categories'?'page-heading categories-heading':'page-heading'}>
         <div><span className="eyebrow">{monthLabel(s.selected)}</span><h1>{navigation.find(n=>n.id===screen)?.label}</h1>
           {screen!=='month'&&<p>{screenDescriptions[screen]}</p>}
         </div>
@@ -748,7 +771,8 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
         </div>:screen==='accounts'?<div className="account-actions">
           <button className="button" disabled={readOnly||busy||uncertain||conflict} onClick={()=>open('transfer')}><Icon name="transfer" size={17}/>Transferir entre contas</button>
           <button className="button primary" disabled={readOnly||busy||uncertain||conflict} onClick={()=>open('account')}><Icon name="plus" size={17}/>Adicionar conta</button>
-        </div>:screen==='base'?<button className="button primary" disabled={readOnly||busy||uncertain||conflict} onClick={()=>open('line',{target:'base'})}><Icon name="plus" size={17}/>Adicionar ao modelo</button>:null}
+        </div>:screen==='categories'?<button className="button primary" disabled={readOnly||busy||uncertain||conflict} onClick={()=>open('category')}><Icon name="plus" size={17}/>Adicionar categoria</button>
+        :screen==='base'?<button className="button primary" disabled={readOnly||busy||uncertain||conflict} onClick={()=>open('line',{target:'base'})}><Icon name="plus" size={17}/>Adicionar ao modelo</button>:null}
       </div>
       {screen==='month'&&unassignedExpenses>0&&<p className="warning">{money(unassignedExpenses)} em despesas por atribuir a uma origem. Consulte ou corrija os registos em Plano e movimentos.</p>}
       {screen === 'month' && <MonthOverview state={s} month={m} disabled={readOnly||busy||uncertain||conflict}
@@ -887,12 +911,8 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
           {k==='income'&&<p className="panel-intro">Inclua aqui salários e outros rendimentos mensais. Entram no plano de cada novo mês e somam ao saldo quando registar o recebimento.</p>}
           {lineList(s.base.filter(l=>l.kind===k),k)}
         </section>)}</>}
-      {screen==='settings'&&<>{sharing}<div className="callout"><Icon name="info"/><p>Desativar uma conta ou arquivar uma categoria retira-a das novas seleções e preserva as referências existentes.</p></div><div className="settings-grid">{(['account','category'] as const).map(type=>{
-        const items=type==='account'?s.accounts:s.categories;
-        const update=(filter:string)=>setCatalogSearch(previous=>({...previous,[type]:filter}));
-        const visible=items.filter(item=>matchesText(item.name,catalogSearch[type])).sort((a,b)=>compareNames(a.name,b.name));
-        return <section className="panel" key={type}><div className="section-top"><h2>{type==='account'?'Contas':'Categorias'}</h2><button className="text-button" disabled={readOnly||busy||uncertain||conflict} onClick={()=>open(type)}><Icon name="plus" size={16}/>Adicionar</button></div><SearchField className="catalog-search" label={`Pesquisar ${type==='account'?'contas':'categorias'}`} placeholder="Pesquisar…" value={catalogSearch[type]} onChange={update}/>{!items.length?<div className="empty">Ainda sem {type==='account'?'contas':'categorias'}</div>:!visible.length?<EmptySearch onClear={()=>update('')}/>:visible.map(item=><div className="catalog-row" key={item.id}><span>{type==='account'?accountBadge(item.id):item.name}{item.archived&&<small> · {type==='account'?'Desativada':'Arquivada'}</small>}</span><div><button className="text-button" disabled={readOnly||busy||uncertain||conflict} onClick={()=>open(type,{id:item.id})}>Editar</button><button className="text-button muted" disabled={readOnly||busy||uncertain||conflict} onClick={()=>type==='account'?toggleAccount(s.accounts.find(a=>a.id===item.id)!):safe({type:'category',category:{...item,archived:!item.archived}},item.archived?'Categoria reativada.':'Categoria arquivada. Referências preservadas.')}>{item.archived?'Reativar':type==='account'?'Desativar':'Arquivar'}</button></div></div>)}</section>;})}</div>
-      </>}
+      {screen==='categories'&&renderCatalog('category')}
+      {screen==='settings'&&<>{sharing}<div className="callout"><Icon name="info"/><p>Desativar uma conta retira-a das novas seleções e preserva as referências existentes.</p></div><div className="settings-grid">{renderCatalog('account')}</div></>}
       <footer className="page-footer"><span>O meu mês <span>·</span> Cada mês, um novo ponto de partida.</span></footer>
     </main></div>
     {duplicate?<DuplicateReview notice={duplicate.notice} busy={busy||uncertain} onClose={dismissDuplicate} onConfirm={()=>void confirmDuplicate()} refresh={store.outdated?()=>void store.refresh():undefined}/>:modal&&<Dialog key={modal.kind==='accountHistory'?'account-history':undefined} title={titles[modal.kind]} onClose={close} returnTo={modal.returnTo} eyebrow={modal.kind==='accountHistory'?monthLabel(m.period):undefined}>{store.outdated&&<OutdatedNotice refresh={()=>void store.refresh()}/>} {conflict&&<div className="callout" role="alert"><p>Os dados mudaram desde que abriu esta edição.</p><button className="button" onClick={reloadAfterConflict}>Recarregar para voltar a editar</button></div>}{busy&&<StatusMessage className="callout">A confirmar gravação local…</StatusMessage>}{uncertain&&<div className="callout"><p>Resposta por confirmar. Consulte o resultado antes de iniciar outro registo.</p><button className="button" disabled={busy} onClick={retryPending}>Verificar confirmação</button></div>}{modal.kind==='accountHistory'?<>
@@ -1061,7 +1081,8 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
         <p className="preview">O montante em branco fica por indicar. Se escolher uma poupança, a conta é preenchida automaticamente.</p>
       </>}
       {modal.kind==='reserve'&&<><label>Nome da poupança<input autoFocus value={value('name')} onChange={e=>set('name',e.target.value)} aria-invalid={invalidField('NAME')} aria-describedby={invalidField('NAME')?'form-error':undefined} required/>{fieldError('NAME')}</label>{accountField}<p className="preview">Depois pode indicar o total acumulado e definir quanto quer poupar neste mês.</p></>}
-      {['account','category'].includes(modal.kind)&&<><label>Nome<input autoFocus value={value('name')} onChange={e=>set('name',e.target.value)} aria-invalid={invalidField('NAME')} aria-describedby={invalidField('NAME')?'form-error':undefined} required/>{fieldError('NAME')}</label>{modal.kind==='account'&&<><label>Cor de identificação<input type="color" value={value('color')} onChange={e=>set('color',e.target.value)}/></label></>}</>}
+      {modal.kind==='category'&&nameField}
+      {modal.kind==='account'&&<>{nameField}<label>Cor de identificação<input type="color" value={value('color')} onChange={e=>set('color',e.target.value)}/></label></>}
       {error&&!fieldCode&&<div id="form-error" role="alert" className="form-error"><p>{error}</p>
 
       </div>}

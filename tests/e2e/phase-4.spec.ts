@@ -43,7 +43,7 @@ for(const width of [1366,360,390])test.describe(`percursos renderizados a ${widt
     await openExamples(page);
     await expect(page.locator('.app-shell')).toHaveAttribute('data-ready','true');
     if(width!==1366)await page.getByRole('button',{name:'Menu',exact:true}).click();
-    for(const label of ['Mês','Plano e movimentos','Contas','Poupanças','Pagamentos recorrentes','Modelo Base','Definições']){
+    for(const label of ['Mês','Plano e movimentos','Contas','Poupanças','Categorias','Pagamentos recorrentes','Modelo Base','Definições']){
       await expect(nav(page,label)).toBeInViewport();
       if(width!==1366)expect((await nav(page,label).boundingBox())!.height).toBeGreaterThanOrEqual(44);
     }

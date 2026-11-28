@@ -17,6 +17,12 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
         <path d="M6 10a7 7 0 0 1 12-2l3 1v6l-3 1-1 4h-3l-1-3h-3l-1 3H6l-1-5H3V9h3Zm4-6 4-1m2 8h.01" />
       </>
     ),
+    categories: (
+      <>
+        <path d="M3 4h8l9 9a2 2 0 0 1 0 3l-4 4a2 2 0 0 1-3 0L3 10V4Z" />
+        <circle cx="8" cy="8" r="1" />
+      </>
+    ),
     recurring: (
       <>
         <path d="M20 8a8 8 0 0 0-14-3L3 8m0-5v5h5m-4 8a8 8 0 0 0 14 3l3-3m0 5v-5h-5" />

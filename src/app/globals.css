@@ -433,6 +433,14 @@ dialog .form-fields{display:contents}
 .search-field input{flex:1;min-width:0;width:100%;min-height:42px;padding:8px 10px;border:0;border-radius:inherit;background:transparent;font-size:13px}
 .search-field .icon-button{flex:0 0 42px;min-height:42px}
 .search-field.catalog-search{padding:0}
+.categories-heading,.categories-catalog{max-width:720px}
+.categories-catalog{padding-top:16px}
+.categories-catalog .catalog-row>span{overflow-wrap:anywhere}
+@media(max-width:700px){
+  .categories-catalog .catalog-row{padding-block:4px}
+  .categories-catalog .catalog-row .text-button{min-height:44px;font-size:12px}
+  .categories-catalog .catalog-row>span{font-size:12px}
+}
 .plan-toolbar .search-field,.savings-toolbar .search-field{flex:1 1 200px}
 .savings-toolbar{display:flex;flex-wrap:wrap;gap:10px}
 .savings-toolbar .button{min-height:44px}

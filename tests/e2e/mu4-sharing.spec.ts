@@ -39,6 +39,7 @@ for (const width of [1366, 390]) {
           account: { id: 'bank', name: 'Banco de ensaio', restricted: false, color: '#406958' },
         },
         { type: 'category', category: { id: 'home', name: 'Casa' } },
+        { type: 'category', category: { id: 'old', name: 'Categoria anterior', archived: true } },
         { type: 'initial', source: 'a:bank', amount: 120_000 },
         {
           type: 'line',
@@ -158,6 +159,20 @@ for (const width of [1366, 390]) {
         timeout: 12_000,
       });
       await expect(guestPage.getByRole('dialog')).toHaveCount(0);
+      await goToScreen(guestPage, 'Categorias', width === 390);
+      const catalog = guestPage.getByRole('region', { name: 'Catálogo de categorias' });
+      const search = catalog.getByRole('textbox', { name: 'Pesquisar categorias' });
+      const activeCategory = catalog.locator('.catalog-row').filter({ hasText: 'Casa' });
+      const archivedCategory = catalog.locator('.catalog-row').filter({ hasText: 'Categoria anterior' });
+      await search.fill('casa');
+      await expect(activeCategory).toBeVisible();
+      await expect(archivedCategory).toHaveCount(0);
+      await expect(guestPage.getByRole('button', { name: 'Adicionar categoria' })).toBeDisabled();
+      await expect(activeCategory.getByRole('button', { name: 'Editar' })).toBeDisabled();
+      await expect(activeCategory.getByRole('button', { name: 'Arquivar' })).toBeDisabled();
+      await search.clear();
+      await expect(archivedCategory).toContainText('Arquivada');
+      await expect(archivedCategory.getByRole('button', { name: 'Reativar' })).toBeDisabled();
       await goToScreen(guestPage, 'Plano e movimentos');
       await expect(guestPage.getByRole('button', { name: 'Registar', exact: true }).first()).toBeDisabled();
       await guestPage.getByRole('button', { name: 'Detalhe de Compras semanais' }).click();

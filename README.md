@@ -24,7 +24,7 @@ A base por omissão fica em **`data/o-meu-mes.sqlite` nesta pasta do projeto**. 
 
 Migrações também podem ser aplicadas por `pnpm db:migrate`. Se o arranque falhar, confira o caminho mostrado na janela, a versão da aplicação e a permissão de escrita na pasta. Em caso de ficheiro danificado, use uma cópia verificada com `Restaurar.cmd`.
 
-Uma base nova começa com o mês atual vazio. Pode criar contas em **Contas** e categorias em **Definições**. Para fornecer um catálogo privado na criação da base, guarde um `catalog.local.json` ao lado do ficheiro SQLite, com as listas `accounts` e `categories`. As contas têm `id`, `name`, `color` hexadecimal e `restricted` booleano. As categorias têm `id` e `name`. Guarde a base, o catálogo privado e as exportações em `data/` ou numa pasta privada fora do repositório.
+Uma base nova começa com o mês atual vazio. Use **Contas** para criar contas e **Categorias** para gerir categorias. Para fornecer um catálogo privado na criação da base, guarde um `catalog.local.json` ao lado do ficheiro SQLite, com as listas `accounts` e `categories`. As contas têm `id`, `name`, `color` hexadecimal e `restricted` booleano. As categorias têm `id` e `name`. Guarde a base, o catálogo privado e as exportações em `data/` ou numa pasta privada fora do repositório.
 
 ## Backup, exportação e recuperação
 
