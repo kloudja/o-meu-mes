@@ -48,8 +48,8 @@ function fixture() {
   connections.push(db);
   const state = { now: 1_800_000_000_000, cookie: '' };
   const config = settings({ OMEUMES_AUTH_KEY: randomBytes(32).toString('base64') });
-  const command = (input: unknown, cookie = state.cookie, expected: string | null = null) => {
-    const result = executeIdentity(db, config, identityInput.parse(input), cookie, state.now, expected);
+  const command = async (input: unknown, cookie = state.cookie, expected: string | null = null) => {
+    const result = await executeIdentity(db, config, identityInput.parse(input), cookie, state.now, expected);
     if (result.cookie !== undefined) state.cookie = result.cookie;
     return result;
   };
@@ -75,9 +75,9 @@ function fixture() {
     return token;
   }
   async function verified() {
-    command({ ...register, email: '  ANA+TESTE@Example.Invalid  ' });
-    command({ action: 'verify', token: await link('verify'), password });
-    command({ action: 'login', email, password });
+    await command({ ...register, email: '  ANA+TESTE@Example.Invalid  ' });
+    await command({ action: 'verify', token: await link('verify'), password });
+    await command({ action: 'login', email, password });
     return read().account!;
   }
   const nextOtp = (secret: string) => {
@@ -98,8 +98,8 @@ describe('Identidade, fatores e sessões', () => {
       { role: 'owner' },
     ])
       expect(identityInput.safeParse({ ...register, ...change }).success).toBe(false);
-    expect(() => f.command({ ...register, invite: 'convite-sintético' })).toThrow('O convite');
-    f.command({ ...register, email: email.toUpperCase() });
+    await expect(f.command({ ...register, invite: 'convite-sintético' })).rejects.toThrow('O convite');
+    await f.command({ ...register, email: email.toUpperCase() });
     expect(f.db.prepare('SELECT count(*) AS n FROM users').get()?.n).toBe(1);
     expect(f.db.prepare('SELECT version,country,locale FROM acceptances').get()).toMatchObject({
       version: 'dev-2',
@@ -113,90 +113,92 @@ describe('Identidade, fatores e sessões', () => {
       ),
     ).toBe(true);
     const token = await f.link('verify');
-    expect(() => f.command({ action: 'verify', token, password: 'outra palavra-passe' })).toThrow();
-    f.command({ action: 'login', email, password });
+    await expect(f.command({ action: 'verify', token, password: 'outra palavra-passe' })).rejects.toThrow();
+    await f.command({ action: 'login', email, password });
     const old = f.state.cookie;
     expect(f.read().account?.scope).toBe('pending');
-    expect(() => f.command({ action: 'codes', password })).toThrow();
-    f.command({ action: 'verify', token, password });
+    await expect(f.command({ action: 'codes', password })).rejects.toThrow();
+    await f.command({ action: 'verify', token, password });
     expect(f.read(old).account).toBeNull();
-    expect(() => f.command({ action: 'verify', token, password })).toThrow();
+    await expect(f.command({ action: 'verify', token, password })).rejects.toThrow();
   });
   it('substitui o autenticador mediante dois fatores, rejeita replay e conserva MFA depois de reset por email', async () => {
     const f = fixture();
     await f.verified();
-    const secret = f.command({ action: 'enroll', password }).secret!;
+    const secret = (await f.command({ action: 'enroll', password })).secret!;
     expect(f.read().account?.mfa).toBe(false);
     const otp = f.nextOtp(secret);
-    const codes = f.command({ action: 'activate', otp }).codes!;
+    const codes = (await f.command({ action: 'activate', otp })).codes!;
     expect(codes).toHaveLength(8);
-    expect(() => f.command({ action: 'disable', password, otp })).toThrow();
-    expect(() => f.command({ action: 'login', email, password })).toThrow();
+    await expect(f.command({ action: 'disable', password, otp })).rejects.toThrow();
+    await expect(f.command({ action: 'login', email, password })).rejects.toThrow();
     const old = f.state.cookie;
-    f.command({ action: 'recoverMfa', email, password, code: codes[0] });
+    await f.command({ action: 'recoverMfa', email, password, code: codes[0] });
     expect(f.read().account?.scope).toBe('replace');
     expect(f.read(old).account).toBeNull();
-    expect(() => f.command({ action: 'recoverMfa', email, password, code: codes[0] })).toThrow();
-    expect(() => f.command({ action: 'codes', password })).toThrow();
-    expect(() => f.command({ action: 'email', password, newEmail: 'x@example.invalid' })).toThrow();
-    const replacement = f.command({ action: 'enroll' }).secret!;
-    f.command({ action: 'activate', otp: f.nextOtp(replacement) });
-    expect(() => f.command({ action: 'recoverMfa', email, password, code: codes[1] })).toThrow();
-    f.command({ action: 'forgot', email });
+    await expect(f.command({ action: 'recoverMfa', email, password, code: codes[0] })).rejects.toThrow();
+    await expect(f.command({ action: 'codes', password })).rejects.toThrow();
+    await expect(f.command({ action: 'email', password, newEmail: 'x@example.invalid' })).rejects.toThrow();
+    const replacement = (await f.command({ action: 'enroll' })).secret!;
+    await f.command({ action: 'activate', otp: f.nextOtp(replacement) });
+    await expect(f.command({ action: 'recoverMfa', email, password, code: codes[1] })).rejects.toThrow();
+    await f.command({ action: 'forgot', email });
     const token = await f.link('reset'),
       newPassword = password + ' novo';
-    f.command({ action: 'reset', token, newPassword });
+    await f.command({ action: 'reset', token, newPassword });
     expect(f.read().account).toBeNull();
-    expect(() => f.command({ action: 'reset', token, newPassword })).toThrow();
-    expect(() => f.command({ action: 'login', email, password: newPassword })).toThrow();
+    await expect(f.command({ action: 'reset', token, newPassword })).rejects.toThrow();
+    await expect(f.command({ action: 'login', email, password: newPassword })).rejects.toThrow();
     const fresh = f.nextOtp(replacement);
-    f.command({ action: 'login', email, password: newPassword, otp: fresh });
-    expect(() => f.command({ action: 'disable', password: newPassword, otp: fresh })).toThrow();
+    await f.command({ action: 'login', email, password: newPassword, otp: fresh });
+    await expect(f.command({ action: 'disable', password: newPassword, otp: fresh })).rejects.toThrow();
     expect(f.read().account?.mfa).toBe(true);
-    f.command({ action: 'disable', password: newPassword, otp: f.nextOtp(replacement) });
+    await f.command({ action: 'disable', password: newPassword, otp: f.nextOtp(replacement) });
     expect(f.read().account?.mfa).toBe(false);
   });
   it('recuperação sem email pode corrigir o destino, invalida desafios velhos e consome o código na conclusão', async () => {
     const f = fixture();
     const id = (await f.verified()).id;
-    const codes = f.command({ action: 'codes', password }).codes!;
+    const codes = (await f.command({ action: 'codes', password })).codes!;
     const original = f.state.cookie;
     const recovery = { action: 'recoverEmail', email, code: codes[0] };
-    f.command({ ...recovery, newEmail: 'engano@example.invalid' });
+    await f.command({ ...recovery, newEmail: 'engano@example.invalid' });
     const first = await f.link('recoverEmail');
     expect(f.read(original).account).toBeNull();
     const newEmail = 'novo@example.invalid';
-    f.command({ ...recovery, newEmail });
+    await f.command({ ...recovery, newEmail });
     const second = await f.link('recoverEmail');
-    expect(() => f.command({ action: 'confirmEmail', token: first, newPassword: password })).toThrow();
-    expect(() => f.command({ action: 'confirmEmail', token: second })).toThrow();
-    f.command({ action: 'confirmEmail', token: second, newPassword: password + ' nova' });
-    expect(() =>
+    await expect(
+      f.command({ action: 'confirmEmail', token: first, newPassword: password }),
+    ).rejects.toThrow();
+    await expect(f.command({ action: 'confirmEmail', token: second })).rejects.toThrow();
+    await f.command({ action: 'confirmEmail', token: second, newPassword: password + ' nova' });
+    await expect(
       f.command({ action: 'recoverEmail', email: newEmail, newEmail: email, code: codes[0] }),
-    ).toThrow();
-    expect(() => f.command({ action: 'login', email, password })).toThrow();
-    f.command({ action: 'login', email: newEmail, password: password + ' nova' });
+    ).rejects.toThrow();
+    await expect(f.command({ action: 'login', email, password })).rejects.toThrow();
+    await f.command({ action: 'login', email: newEmail, password: password + ' nova' });
     expect(f.read().account?.id).toBe(id);
   });
   it('mantém o email até à conclusão e invalida resets, sessões e intenção do endereço antigo', async () => {
     const f = fixture();
     const user = await f.verified();
     const previous = f.state.cookie;
-    f.command({ action: 'forgot', email });
+    await f.command({ action: 'forgot', email });
     const reset = await f.link('reset');
-    f.command({ action: 'email', password, newEmail: 'novo@example.invalid' });
+    await f.command({ action: 'email', password, newEmail: 'novo@example.invalid' });
     expect(f.read().account?.email).toBe(email);
     const token = await f.link('email');
-    f.command({ action: 'confirmEmail', token });
+    await f.command({ action: 'confirmEmail', token });
     expect(f.read(previous).account).toBeNull();
-    expect(() => f.command({ action: 'reset', token: reset, newPassword: password })).toThrow();
-    f.command({ action: 'login', email: 'novo@example.invalid', password });
+    await expect(f.command({ action: 'reset', token: reset, newPassword: password })).rejects.toThrow();
+    await f.command({ action: 'login', email: 'novo@example.invalid', password });
     expect(f.read().account?.id).toBe(user.id);
   });
   it.each([false, true])('impõe os dois prazos por relógio do servidor (manter=%s)', async (remember) => {
     const f = fixture();
     await f.verified();
-    f.command({ action: 'login', email, password, remember });
+    await f.command({ action: 'login', email, password, remember });
     const start = f.state.now;
     const idle = remember ? policy.rememberedIdle : policy.idle,
       absolute = remember ? policy.rememberedAbsolute : policy.absolute;
@@ -204,10 +206,10 @@ describe('Identidade, fatores e sessões', () => {
     expect(f.read().account).toBeTruthy();
     f.state.now++;
     expect(f.read().account).toBeNull();
-    f.command({ action: 'login', email, password, remember });
+    await f.command({ action: 'login', email, password, remember });
     const again = f.state.now;
     for (f.state.now += idle - 1; f.state.now < again + absolute; f.state.now += idle - 1)
-      f.command({ action: 'activity' });
+      await f.command({ action: 'activity' });
     f.state.now = again + absolute;
     expect(f.read().account).toBeNull();
   });
@@ -217,29 +219,29 @@ describe('Identidade, fatores e sessões', () => {
     const old = f.state.cookie;
     const expires = f.db.prepare('SELECT expires FROM sessions').get()?.expires;
     f.state.now += policy.recent + 1;
-    expect(() => f.command({ action: 'revokeAll' })).toThrow(/identidade/);
-    f.command({ action: 'reauth', password });
+    await expect(f.command({ action: 'revokeAll' })).rejects.toThrow(/identidade/);
+    await f.command({ action: 'reauth', password });
     expect(f.read(old).account).toBeNull();
     expect(f.db.prepare('SELECT expires FROM sessions').get()?.expires).toBe(expires);
-    expect(() => f.command({ action: 'revokeAll' }, f.state.cookie, 'other-guid')).toThrow();
+    await expect(f.command({ action: 'revokeAll' }, f.state.cookie, 'other-guid')).rejects.toThrow();
     expect(f.read().account).toBeTruthy();
     const first = f.state.cookie;
-    f.command({ action: 'login', email, password }, '');
+    await f.command({ action: 'login', email, password }, '');
     const other = f.read().sessions.find((s) => !s.current)!;
-    f.command({ action: 'revoke', sessionId: other.id });
+    await f.command({ action: 'revoke', sessionId: other.id });
     expect(f.read(first).account).toBeNull();
-    f.command({ action: 'password', password, newPassword: password + ' alterada' });
-    expect(() => f.command({ action: 'login', email, password })).toThrow();
-    f.command({ action: 'logout' });
+    await f.command({ action: 'password', password, newPassword: password + ' alterada' });
+    await expect(f.command({ action: 'login', email, password })).rejects.toThrow();
+    await f.command({ action: 'logout' });
     expect(f.read().account).toBeNull();
   });
-  it('aplica limites mesmo quando os fatores falham', () => {
+  it('aplica limites mesmo quando os fatores falham', async () => {
     const f = fixture();
     for (let i = 0; i < policy.attempts; i++)
-      expect(() => f.command({ action: 'login', email, password })).toThrow(/autenticação/);
-    expect(() => f.command({ action: 'login', email, password })).toThrow(/Demasiadas/);
+      await expect(f.command({ action: 'login', email, password })).rejects.toThrow(/autenticação/);
+    await expect(f.command({ action: 'login', email, password })).rejects.toThrow(/Demasiadas/);
     f.state.now += policy.attemptWindow;
-    expect(() => f.command({ action: 'login', email, password })).toThrow(/autenticação/);
+    await expect(f.command({ action: 'login', email, password })).rejects.toThrow(/autenticação/);
   });
   it('backup e restauro conservam GUID e mantêm a identidade em quarentena', async () => {
     const f = fixture();
@@ -259,7 +261,7 @@ describe('Identidade, fatores e sessões', () => {
 describe('Comunicações transacionais', () => {
   it('renova um token expirado durante a espera por quota, sem confirmar o endereço', async () => {
     const f = fixture();
-    f.command(register);
+    await f.command(register);
     const old = f.db.prepare('SELECT digest FROM challenges').get()?.digest;
     f.db.prepare('INSERT INTO auth_limits VALUES(?,?,?)').run('daily-mail', f.state.now, policy.dailyMail);
     const offline = vi.fn(async () => ({ status: 'accepted', providerId: 'synthetic' }));
@@ -278,9 +280,9 @@ describe('Comunicações transacionais', () => {
   });
   it('limita timeouts, conserva conta e aceita reenvio depois do intervalo', async () => {
     const f = fixture();
-    f.command(register);
-    f.command({ action: 'login', email, password });
-    expect(() => f.command({ action: 'resend' })).toThrow(/minuto/);
+    await f.command(register);
+    await f.command({ action: 'login', email, password });
+    await expect(f.command({ action: 'resend' })).rejects.toThrow(/minuto/);
     for (let i = 0; i < policy.maxDeliveries; i++) {
       await dispatchOne(
         f.path,
@@ -297,16 +299,16 @@ describe('Comunicações transacionais', () => {
       attempts: policy.maxDeliveries,
       payload: null,
     });
-    f.command({ action: 'login', email, password });
-    f.command({ action: 'resend' });
-    f.command({ action: 'verify', password, token: await f.link('verify') });
+    await f.command({ action: 'login', email, password });
+    await f.command({ action: 'resend' });
+    await f.command({ action: 'verify', password, token: await f.link('verify') });
     expect(f.db.prepare('SELECT count(*) AS n FROM users').get()?.n).toBe(1);
   });
   it('prioriza segurança, recupera a reserva e ignora confirmações tardias', async () => {
     const f = fixture();
     await f.verified();
-    f.command({ ...register, email: 'outra@example.invalid' });
-    f.command({ action: 'forgot', email });
+    await f.command({ ...register, email: 'outra@example.invalid' });
+    await f.command({ action: 'forgot', email });
     let release!: () => void;
     const parked = new Promise<void>((r) => {
       release = r;
@@ -370,7 +372,7 @@ describe('Comunicações transacionais', () => {
   });
   it('só regista entrega perante o evento autenticado com o identificador exato', async () => {
     const f = fixture();
-    f.command(register);
+    await f.command(register);
     const config = { ...f.config, transport: 'brevo' };
     const post = vi.fn(async () => ({ status: 'accepted', providerId: 'id-transacional' }));
     const reports = vi.fn();

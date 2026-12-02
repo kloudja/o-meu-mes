@@ -122,7 +122,7 @@ sudo install -o root -g caddy -m 0640 /etc/omeumes/route-maintenance.caddy /etc/
 sudo nano /etc/caddy/Caddyfile
 ```
 
-No `Caddyfile`, conservar outras configurações existentes e substituir só o conteúdo do bloco `omeumes.pt` por `import /etc/caddy/omeumes-route.caddy`; ver o exemplo `deploy/Caddyfile`. Não importar já a rota da aplicação. A rota da aplicação contém apenas o proxy para 127.0.0.1:3000 e os cabeçalhos; não gerar nem configurar uma palavra-passe Caddy adicional.
+No `Caddyfile`, conservar outras configurações existentes e substituir só o conteúdo do bloco `omeumes.pt` pelo bloco completo de `deploy/Caddyfile` (`Strict-Transport-Security`, `Permissions-Policy` com `defer` para abranger respostas normais e `503`, e `import /etc/caddy/omeumes-route.caddy`). Não importar já a rota da aplicação. A rota da aplicação (`deploy/route-app.caddy.example`) passa `header_up X-Client-IP {remote_host}` (para limites de tentativas por IP fidedigno no serviço alojado), remove `Authorization`, aplica cache imutável apenas a `/_next/static/*` e mantém `Cache-Control: private, no-store` para HTML e `/api/*`; não gerar nem configurar uma palavra-passe Caddy adicional. Os ficheiros Caddy são propriedade de root no VPS e exigem atualização manual explícita pelo administrador sempre que mudarem; **em instalações existentes, atualizar o `Caddyfile`, `/etc/omeumes/route-app.caddy` e `/etc/caddy/omeumes-route.caddy` (validando que `X-Client-IP` substitui o cabeçalho do cliente) é pré-requisito antes de publicar imagens com rate-limiting por IP**.
 
 O exemplo atual não usa `basicauth` nem `basic_auth`. Confirmar a versão com `caddy version` e validar a configuração antes de a recarregar. As instalações antigas que ainda usam a proteção adicional devem seguir a secção 5.4.
 
@@ -370,10 +370,21 @@ restore() {
 trap restore ERR
 cat > "$backup/new.caddy" <<'CADDY'
 # Application sign-in and permissions are enforced by the application.
-header Cache-Control "private, no-store"
+@static path /_next/static/*
+@dynamic not path /_next/static/*
+header @static {
+    Cache-Control "public, max-age=31536000, immutable"
+    defer
+}
+header @dynamic {
+    Cache-Control "private, no-store"
+    defer
+}
 reverse_proxy 127.0.0.1:3000 {
     # Sessions use cookies; do not forward stale browser Basic credentials.
     header_up -Authorization
+    # Overwrite any client-supplied header with the verified TCP peer IP.
+    header_up X-Client-IP {remote_host}
 }
 CADDY
 install -o root -g caddy -m 0640 "$backup/new.caddy" /etc/omeumes/route-app.caddy
@@ -499,7 +510,7 @@ Antes de cada `prepare`, o helper para a aplicação e guarda snapshot **conjunt
 
 Se o candidato falhar, o helper compara a versão real da base com a versão da imagem anterior. Se coincidem, volta à imagem anterior e testa prontidão, sem restaurar dados. Se diferem ou a base está indisponível, conserva manutenção. Não repõe automaticamente um snapshot: isso poderia perder gravações ou ressuscitar acessos/nomes apagados. O SHA/ID da última release bem-sucedida permanece em `/etc/omeumes/deployed`.
 
-Para rollback manual **compatível**, parar primeiro o candidato, verificar o esquema com a imagem anterior e alterar só `/etc/omeumes/release.env` para a referência antiga já validada. Executar `check`, `up -d --no-build`, prontidão e só depois repor a rota. Se o esquema mudou, escolher a imagem correspondente ao snapshot; uma imagem antiga sobre a base nova não é um rollback seguro.
+Para rollback manual **compatível**, parar primeiro o candidato, verificar o esquema com a imagem anterior e alterar só `/etc/omeumes/release.env` para a referência antiga já validada. Executar `check`, `up -d --no-build`, prontidão e só depois repor a rota. Se o esquema mudou — ou após o primeiro checkpoint `v2` da autoridade de recuperação (`authority_receipts`/`authority_cases`, que imagens anteriores ao `v2` não leem) — escolher a imagem correspondente ou restaurar o snapshot pré-deploy em conjunto; uma imagem antiga sobre a base/autoridade nova não é um rollback seguro.
 
 Uma cópia autónoma criada por `hosted.mjs backup` fica em quarentena. O restauro normal usa a **autoridade atual independente**, chaves originais e um destino novo. Com a aplicação parada e manutenção ativa, por exemplo:
 

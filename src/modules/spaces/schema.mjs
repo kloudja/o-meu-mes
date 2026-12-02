@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { policy } from '../identity/policy.mjs';
 
 const timestamp = "(strftime('%Y-%m-%dT%H:%M:%fZ','now'))";
 const lifecycle = `AddedAt TEXT NOT NULL DEFAULT ${timestamp}, ModifiedAt TEXT, DeletedAt TEXT,
@@ -131,6 +132,7 @@ CREATE TABLE legacy_assignment(id INTEGER PRIMARY KEY CHECK(id=1),space_id TEXT 
 `;
 
 export class SpaceCreationConflict extends Error {}
+export class SpaceQuotaError extends Error {}
 export function createSpace(db, userId, name, requestId, now = Date.now()) {
   if (!db.isTransaction) throw new Error('Transação de criação necessária.');
   const version = db.prepare('PRAGMA user_version').get().user_version;
@@ -153,6 +155,10 @@ export function createSpace(db, userId, name, requestId, now = Date.now()) {
       throw new SpaceCreationConflict('A referência já foi utilizada.');
     return prior;
   }
+  const owned = Number(
+    db.prepare('SELECT count(*) AS n FROM spaces WHERE owner_id=? AND IsDeleted=0').get(userId)?.n ?? 0,
+  );
+  if (owned >= policy.maxOwnedSpaces) throw new SpaceQuotaError('Atingiste o limite de espaços próprios.');
   const id = randomUUID();
   db.prepare('INSERT INTO spaces(id,owner_id,name,creation_key) VALUES(?,?,?,?)').run(
     id,

@@ -1,26 +1,26 @@
-const guarded = [
-  'users',
-  'credentials',
-  'memberships',
-  'spaces',
-  'privacy_cases',
-  'privacy_messages',
-  'privacy_filters',
-  'receipts',
-  'privacy_notices',
-  'privacy_audit',
-  'legacy_receipts',
-  'space_invites',
-  'ownership_transfers',
+const guardedSections = [
+  ['users', 'users', []],
+  ['credentials', 'users', []],
+  ['memberships', 'members', []],
+  ['spaces', 'spaces', []],
+  ['privacy_filters', 'filters', []],
+  ['privacy_cases', 'cases', ['id']],
+  ['privacy_messages', 'cases', ['case_id']],
 ];
-export const fences = guarded
-  .flatMap((table) =>
-    ['INSERT', 'UPDATE', 'DELETE'].map(
-      (op) =>
-        `CREATE TEMP TRIGGER fence_${table}_${op} BEFORE ${op} ON ${table} WHEN (SELECT registered FROM privacy_control)=1 AND (SELECT restored FROM identity_control)=0 BEGIN SELECT recovery_fence(); END;`,
-    ),
-  )
-  .join('\n');
+const fenceWhen = '(SELECT registered FROM privacy_control)=1 AND (SELECT restored FROM identity_control)=0';
+const fenceArgs = (section, cols, prefix) =>
+  [`'${section}'`, ...cols.map((col) => `${prefix}.${col}`)].join(',');
+
+export const fences = [
+  ...guardedSections.flatMap(([table, section, cols]) => [
+    `CREATE TEMP TRIGGER fence_${table}_INSERT BEFORE INSERT ON ${table} WHEN ${fenceWhen} BEGIN SELECT recovery_fence(${fenceArgs(section, cols, 'NEW')}); END;`,
+    `CREATE TEMP TRIGGER fence_${table}_UPDATE BEFORE UPDATE ON ${table} WHEN ${fenceWhen} BEGIN SELECT recovery_fence(${cols.length ? `${fenceArgs(section, cols, 'NEW')},${cols.map((col) => `OLD.${col}`).join(',')}` : `'${section}'`}); END;`,
+    `CREATE TEMP TRIGGER fence_${table}_DELETE BEFORE DELETE ON ${table} WHEN ${fenceWhen} BEGIN SELECT recovery_fence(${fenceArgs(section, cols, 'OLD')}); END;`,
+  ]),
+  `CREATE TEMP TRIGGER fence_receipts_INSERT BEFORE INSERT ON receipts WHEN ${fenceWhen} AND NEW.status!='pending' BEGIN SELECT recovery_fence('receipts',NEW.space_id,NEW.user_id,NEW.request_id); END;`,
+  `CREATE TEMP TRIGGER fence_receipts_UPDATE BEFORE UPDATE ON receipts WHEN ${fenceWhen} AND (OLD.status!='pending' OR NEW.status!='pending') AND (OLD.status!=NEW.status OR OLD.period!=NEW.period OR OLD.space_id!=NEW.space_id OR OLD.user_id!=NEW.user_id OR OLD.request_id!=NEW.request_id) BEGIN SELECT recovery_fence('receipts',NEW.space_id,NEW.user_id,NEW.request_id,OLD.space_id,OLD.user_id,OLD.request_id); END;`,
+  `CREATE TEMP TRIGGER fence_receipts_DELETE BEFORE DELETE ON receipts WHEN ${fenceWhen} AND OLD.status!='pending' BEGIN SELECT recovery_fence('receipts',OLD.space_id,OLD.user_id,OLD.request_id); END;`,
+].join('\n');
 export const mu5Schema = `
 INSERT INTO documents VALUES('privacy','dev-3','PT','pt-PT','2026-11-20','Privacidade','Informação de desenvolvimento. A conta guarda nome, email, residência e aceitação dos termos. Os membros autorizados consultam o histórico comum. A área Privacidade permite apresentar e acompanhar pedidos privados. O encerramento da conta exige resolver os espaços próprios. Consulta os prazos e o canal alternativo em /privacidade.');
 ALTER TABLE users ADD COLUMN lifecycle TEXT NOT NULL DEFAULT 'Active' CHECK(lifecycle IN('Active','PendingClosure','Deleted'));

@@ -23,6 +23,8 @@ const templates = {
   },
 };
 
+export const securityMailKinds = new Set(['reset', 'email', 'recoverEmail', 'notice']);
+
 export function enqueue(db, config, user, kind, to, now) {
   const id = randomUUID();
   let challenge = null;
@@ -54,7 +56,7 @@ export function enqueue(db, config, user, kind, to, now) {
     user.communication_locale,
     now,
     now,
-    kind === 'verify' ? 1 : 0,
+    securityMailKinds.has(kind) ? 0 : 1,
   );
 }
 
@@ -169,7 +171,7 @@ export function maintenance(db, now, key = undefined) {
 
 // The lease and attempt number fence acknowledgements from slower workers. No network I/O under a write lock.
 export async function dispatchOne(path, config, send = deliver, now = Date.now(), clean = true) {
-  const db = connect(path);
+  const db = connect(path, 5000);
   try {
     db.exec('BEGIN IMMEDIATE');
     if (!db.prepare('SELECT 1 FROM identity_control WHERE restored=0').get()) {
@@ -213,10 +215,21 @@ export async function dispatchOne(path, config, send = deliver, now = Date.now()
       }
       return true;
     }
-    const budget = db.prepare('SELECT * FROM auth_limits WHERE id=?').get('daily-mail');
-    if (budget && budget.started + policy.day > now && budget.count >= policy.dailyMail) {
+    const isSecurity = securityMailKinds.has(job.kind);
+    const verifyLimit = policy.dailyMail - policy.dailySecurityMail;
+    const globalBudget = db.prepare('SELECT * FROM auth_limits WHERE id=?').get('daily-mail');
+    const globalActive = Boolean(globalBudget && globalBudget.started + policy.day > now);
+    const globalStarted = globalActive ? globalBudget.started : now;
+    const globalCount = globalActive ? globalBudget.count : 0;
+    const verifyBudget = isSecurity
+      ? null
+      : db.prepare('SELECT * FROM auth_limits WHERE id=?').get('daily-mail-verify');
+    const verifyCount = verifyBudget && verifyBudget.started === globalStarted ? verifyBudget.count : 0;
+    const globalExhausted = globalCount >= policy.dailyMail;
+    const verifyExhausted = !isSecurity && verifyCount >= verifyLimit;
+    if (globalExhausted || verifyExhausted) {
       db.prepare("UPDATE mail_jobs SET status='deferred',available=? WHERE id=?").run(
-        budget.started + policy.day,
+        globalStarted + policy.day,
         job.id,
       );
       db.exec('COMMIT');
@@ -242,13 +255,18 @@ export async function dispatchOne(path, config, send = deliver, now = Date.now()
     db.prepare(
       `UPDATE mail_jobs SET status='sending',attempts=attempts+1,available=?,payload=? WHERE id=?`,
     ).run(now + policy.lease, seal(config.key, 'mail:' + job.id, JSON.stringify(data)), job.id);
-    db.prepare(`INSERT INTO auth_limits VALUES('daily-mail',?,1) ON CONFLICT(id) DO UPDATE SET
-      count=CASE WHEN started+?<=excluded.started THEN 1 ELSE count+1 END,
-      started=CASE WHEN started+?<=excluded.started THEN excluded.started ELSE started END`).run(
-      now,
-      policy.day,
-      policy.day,
+    db.prepare('INSERT OR REPLACE INTO auth_limits(id,started,count) VALUES(?,?,?)').run(
+      'daily-mail',
+      globalStarted,
+      globalCount + 1,
     );
+    if (!isSecurity) {
+      db.prepare('INSERT OR REPLACE INTO auth_limits(id,started,count) VALUES(?,?,?)').run(
+        'daily-mail-verify',
+        globalStarted,
+        verifyCount + 1,
+      );
+    }
     db.exec('COMMIT');
     let outcome;
     try {

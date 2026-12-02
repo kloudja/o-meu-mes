@@ -133,7 +133,7 @@ it('A43 MU4: arranque e CLI recusam v7 antes de escrita; migração falhada reve
   verifyCopy(restored8, 8);
 });
 
-it('A06/A41 MU4: expirar durante a verificação mantém a conta; convite nunca partilhado é limpo', () => {
+it('A06/A41 MU4: expirar durante a verificação mantém a conta; convite nunca partilhado é limpo', async () => {
   const path = join(directory(), 'registration.sqlite');
   migrate(path, undefined, true);
   const db = connect(path);
@@ -163,7 +163,7 @@ it('A06/A41 MU4: expirar durante a verificação mantém a conta; convite nunca 
     db.exec('COMMIT');
     expect(issue.expires).toBe(now + policy.day);
     expect(db.prepare('SELECT count(*) AS n FROM mail_jobs').get()?.n).toBe(0);
-    executeIdentity(db, config, { ...credentials, invite: issue.code }, '', now);
+    await executeIdentity(db, config, { ...credentials, invite: issue.code }, '', now);
     const userId = String(db.prepare('SELECT id FROM users WHERE email=?').get(credentials.email)?.id);
     expect(db.prepare('SELECT digest FROM registration_intents WHERE user_id=?').get(userId)?.digest).toBe(
       digest(issue.code),
@@ -182,7 +182,7 @@ it('A06/A41 MU4: expirar durante a verificação mantém a conta; convite nunca 
       address: null,
       status: 'expired',
     });
-    const verified = executeIdentity(
+    const verified = await executeIdentity(
       db,
       config,
       { action: 'verify', token: verify, password: credentials.password },

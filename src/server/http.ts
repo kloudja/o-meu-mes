@@ -4,11 +4,11 @@ import { connect, databasePath } from './storage.mjs';
 import { allowTransition } from './transition.mjs';
 import { validSession } from '../modules/identity/account';
 import { rights } from '../modules/privacy/rights';
-import { spaceExport } from '../modules/finance/infrastructure/space-export';
+import { prepareOrConsumeExport, readSpaceExport } from '../modules/finance/infrastructure/space-export';
 import { policy, settings } from '../modules/identity/policy.mjs';
 import { IdentityError, verifiedUser } from '../modules/identity/account';
 import { authorizeSpace } from '../modules/spaces/access';
-import { createSpace, SpaceCreationConflict } from '../modules/spaces/schema.mjs';
+import { createSpace, SpaceCreationConflict, SpaceQuotaError } from '../modules/spaces/schema.mjs';
 import { DomainError, validId, validPeriod } from '../modules/finance/domain/validation';
 import { parseCommand } from '../modules/finance/contracts/command-schema';
 import { applyCommand, readMonth, historyDetails } from '../modules/finance/infrastructure/repository';
@@ -119,8 +119,16 @@ export async function spaceRoute(
             )
             .get(userId);
         result = rights(db, userId, operator, input, now, config.key);
-      } else if (route === 'export') result = spaceExport(db, spaceId!, userId, input, now);
-      else if (route === 'spaces') {
+      } else if (route === 'export') {
+        const step = prepareOrConsumeExport(db, spaceId!, userId, input, now);
+        db.exec('COMMIT');
+        if ('prepared' in step) return json(step.prepared);
+        db.exec('BEGIN');
+        const readUserId = verifiedUser(db, cookie, request.headers.get('x-account'), false);
+        const exported = readSpaceExport(db, spaceId!, readUserId, now);
+        db.exec('COMMIT');
+        return json(exported);
+      } else if (route === 'spaces') {
         if (write) {
           const parsed = spaceInput.safeParse(input);
           if (!parsed.success) throw new IdentityError('Indica um nome entre 1 e 80 caracteres.', 422);
@@ -193,12 +201,22 @@ export async function spaceRoute(
       db.exec('COMMIT');
       return json(result);
     } finally {
-      db.close();
+      try {
+        if (db.isTransaction) db.exec('ROLLBACK');
+        db.close();
+      } catch (closeError) {
+        const code =
+          closeError && typeof closeError === 'object' && 'code' in closeError
+            ? String((closeError as { code?: unknown }).code ?? 'CLOSE_ERROR')
+            : 'CLOSE_ERROR';
+        console.error(JSON.stringify({ component: 'http', route, event: 'db_close_error', code }));
+      }
     }
   } catch (e) {
     if (e instanceof DuplicateError)
       return json({ code: e.code, message: e.message, duplicate: e.notice }, 409);
     if (e instanceof SpaceCreationConflict) return json({ code: 'IDEMPOTENCY', message: e.message }, 409);
+    if (e instanceof SpaceQuotaError) return json({ code: 'QUOTA', message: e.message }, 429);
     if (e instanceof IdentityError)
       return json(
         { code: e.code, message: e.message, fields: e.field ? { [e.field]: e.message } : undefined },

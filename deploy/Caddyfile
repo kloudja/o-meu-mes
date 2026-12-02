@@ -1,3 +1,8 @@
 omeumes.pt {
+    header {
+        Strict-Transport-Security "max-age=31536000; includeSubDomains"
+        Permissions-Policy "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
+        defer
+    }
     import /etc/caddy/omeumes-route.caddy
 }

@@ -224,8 +224,8 @@ function setup() {
   db.prepare('UPDATE credentials SET totp=? WHERE user_id=?').run('configurado-na-fixture', handler);
   const space = tx(db, () => String(createSpace(db, owner, 'Orçamento sintético', randomUUID()).id));
   db.prepare("INSERT INTO memberships(space_id,user_id,role) VALUES(?,?,'reader')").run(space, member);
-  const login = (email: string) =>
-    executeIdentity(db, config, { action: 'login', email, password }, '', now).cookie!;
+  const login = async (email: string) =>
+    (await executeIdentity(db, config, { action: 'login', email, password }, '', now)).cookie!;
   return { dir, db, path, registry, config, owner, member, handler, space, now, login };
 }
 
@@ -266,7 +266,7 @@ it('A17/A18/A26/A30/A38/A40: cópia anterior só abre após cruzamento com autor
         config.key,
       ).revision;
     });
-  const oldCookie = f.login('bruno@example.invalid');
+  const oldCookie = await f.login('bruno@example.invalid');
   const removedSpace = tx(db, () => String(createSpace(db, member, 'Privado a eliminar', randomUUID()).id));
   tx(db, () =>
     db
@@ -363,17 +363,12 @@ it('A17/A18/A26/A30/A38/A40: cópia anterior só abre após cruzamento com autor
     ),
   ).toBe(true);
   expect(db.prepare('SELECT 1 FROM mail_jobs WHERE id=?').get(mailId)).toBeUndefined();
-  const closure = executeIdentity(
-    db,
-    config,
-    { action: 'closeAccount', password },
-    oldCookie,
-    now + 3,
-    member,
+  const closure = (
+    await executeIdentity(db, config, { action: 'closeAccount', password }, oldCookie, now + 3, member)
   ).cookie!;
   expect(readIdentity(db, closure, now + 3).account?.scope).toBe('closure');
   expect(() => verifiedUser(db, closure, member)).toThrow();
-  executeIdentity(
+  await executeIdentity(
     db,
     config,
     { action: 'deleteSpace', spaceId: removedSpace, password },
@@ -394,7 +389,7 @@ it('A17/A18/A26/A30/A38/A40: cópia anterior só abre após cruzamento com autor
     terms: 'dev-2',
     adult: true,
   } as const;
-  executeIdentity(db, config, register, '', now + 8 * day);
+  await executeIdentity(db, config, register, '', now + 8 * day);
   const fresh = db.prepare('SELECT id FROM users WHERE email=?').get(register.email)!.id;
   expect(fresh).not.toBe(member);
   expect(db.prepare('SELECT 1 FROM memberships WHERE user_id=?').get(fresh)).toBeUndefined();
@@ -419,7 +414,7 @@ it('A17/A18/A26/A30/A38/A40: cópia anterior só abre após cruzamento com autor
   const released = open(recovered);
   expect(released.prepare('SELECT count(*) AS n FROM sessions').get()?.n).toBe(0);
   expect(readIdentity(released, oldCookie, now + 8 * day).account).toBeNull();
-  expect(() =>
+  await expect(
     executeIdentity(
       released,
       config,
@@ -427,7 +422,7 @@ it('A17/A18/A26/A30/A38/A40: cópia anterior só abre após cruzamento com autor
       '',
       now + 8 * day,
     ),
-  ).toThrow();
+  ).rejects.toThrow();
   expect(released.prepare('SELECT id FROM spaces WHERE id=?').get(removedSpace)).toBeUndefined();
   expect(released.prepare('SELECT 1 FROM space_invites').get()).toBeUndefined();
   expect(() =>
@@ -443,12 +438,14 @@ it('A17/A18/A26/A30/A38/A40: cópia anterior só abre após cruzamento com autor
     ),
   ).toThrow();
   expect(released.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
-  const session = executeIdentity(
-    released,
-    config,
-    { action: 'login', email: 'ana@example.invalid', password },
-    '',
-    now + 8 * day,
+  const session = (
+    await executeIdentity(
+      released,
+      config,
+      { action: 'login', email: 'ana@example.invalid', password },
+      '',
+      now + 8 * day,
+    )
   ).cookie!;
   expect(readIdentity(released, session, now + 8 * day).account?.id).toBe(owner);
   checkFinance(released);
@@ -501,9 +498,9 @@ it('A29/A42: mês civil, esclarecimento de ex-membro, prorrogação, recusa parc
   expect(db.prepare('SELECT 1 FROM privacy_cases').get()).toBeUndefined();
 });
 
-it('A16/A39: cancelamento antes do prazo, falha de expurgo atómica e retoma, exportação revalidada', () => {
+it('A16/A39: cancelamento antes do prazo, falha de expurgo atómica e retoma, exportação revalidada', async () => {
   const { db, space, owner, member, config, login, now } = setup();
-  const cookie = login('ana@example.invalid');
+  const cookie = await login('ana@example.invalid');
   const change = (action: 'deleteSpace' | 'cancelDeletion', at: number, c = cookie) =>
     executeIdentity(db, config, { action, spaceId: space, password }, c, at, owner);
   const grant = tx(db, () => spaceExport(db, space, owner, { action: 'prepare' }, now)) as { token: string };
@@ -511,23 +508,19 @@ it('A16/A39: cancelamento antes do prazo, falha de expurgo atómica e retoma, ex
   expect(() =>
     tx(db, () => spaceExport(db, space, owner, { action: 'download', token: grant.token }, now + 60000)),
   ).toThrow();
-  change('deleteSpace', now);
+  await change('deleteSpace', now);
   tx(db, () => {
     authorizeSpace(db, member, space, 'read');
     expect(() => authorizeSpace(db, owner, space, 'write')).toThrow();
   });
-  change('cancelDeletion', now + 1);
+  await change('cancelDeletion', now + 1);
   tx(db, () => maintenance(db, now + 7 * day, config.key));
   expect(db.prepare('SELECT delete_due FROM spaces WHERE id=?').get(space)?.delete_due).toBeNull();
   const at = now + 8 * day;
-  const again = executeIdentity(
-    db,
-    config,
-    { action: 'login', email: 'ana@example.invalid', password },
-    '',
-    at,
+  const again = (
+    await executeIdentity(db, config, { action: 'login', email: 'ana@example.invalid', password }, '', at)
   ).cookie!;
-  change('deleteSpace', at, again);
+  await change('deleteSpace', at, again);
   db.exec("CREATE TEMP TRIGGER fault BEFORE DELETE ON meta BEGIN SELECT RAISE(ABORT,'falha de ensaio'); END");
   expect(() => tx(db, () => maintenance(db, at + 7 * day, config.key))).toThrow('falha de ensaio');
   expect(db.prepare('SELECT count(*) AS n FROM memberships WHERE space_id=?').get(space)?.n).toBe(2);
@@ -562,19 +555,21 @@ it('A34: transição v8 autorizada, rollback v9, cópia anterior em quarentena e
   expect(existsSync(old)).toBe(true);
 });
 
-it('A16/A18: recusa e expiração mantêm a propriedade; transferência aceite extingue a conta e o passe de exportação', () => {
+it('A16/A18: recusa e expiração mantêm a propriedade; transferência aceite extingue a conta e o passe de exportação', async () => {
   const { db, now, config, owner, member, space, login } = setup();
   const grant = tx(db, () => spaceExport(db, space, owner, { action: 'prepare' }, now)) as { token: string };
-  const closure = executeIdentity(
-    db,
-    config,
-    { action: 'closeAccount', password },
-    login('ana@example.invalid'),
-    now,
-    owner,
+  const closure = (
+    await executeIdentity(
+      db,
+      config,
+      { action: 'closeAccount', password },
+      await login('ana@example.invalid'),
+      now,
+      owner,
+    )
   ).cookie!;
-  const propose = (cookie: string, at: number) => {
-    executeIdentity(
+  const propose = async (cookie: string, at: number) => {
+    await executeIdentity(
       db,
       config,
       { action: 'proposeTransfer', spaceId: space, memberId: member, password },
@@ -586,9 +581,9 @@ it('A16/A18: recusa e expiração mantêm a propriedade; transferência aceite e
       db.prepare("SELECT id FROM ownership_transfers WHERE space_id=? AND status='pending'").get(space)!.id,
     );
   };
-  const first = propose(closure, now + 1);
+  const first = await propose(closure, now + 1);
   tx(db, () => changeSharing(db, config, space, member, { action: 'declineTransfer', id: first }, now + 2));
-  const expired = propose(closure, now + 3);
+  const expired = await propose(closure, now + 3);
   const then = now + 8 * day;
   tx(db, () => maintenance(db, then, config.key));
   expect(() =>
@@ -598,14 +593,10 @@ it('A16/A18: recusa e expiração mantêm a propriedade; transferência aceite e
     owner_id: owner,
     delete_due: null,
   });
-  const again = executeIdentity(
-    db,
-    config,
-    { action: 'login', email: 'ana@example.invalid', password },
-    '',
-    then,
+  const again = (
+    await executeIdentity(db, config, { action: 'login', email: 'ana@example.invalid', password }, '', then)
   ).cookie!;
-  const next = propose(again, then + 1);
+  const next = await propose(again, then + 1);
   tx(db, () => changeSharing(db, config, space, member, { action: 'acceptTransfer', id: next }, then + 2));
   expect(db.prepare('SELECT 1 FROM credentials WHERE user_id=?').get(owner)).toBeUndefined();
   expect(db.prepare('SELECT 1 FROM export_grants WHERE space_id=?').get(space)).toBeUndefined();

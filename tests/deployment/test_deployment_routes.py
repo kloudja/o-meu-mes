@@ -90,6 +90,29 @@ rollback
         self.assertNotIn("Previous image resumed", result.stderr)
         self.assertNotIn("reload", result.stdout)
 
+    def test_caddyfile_enforces_hsts_and_permissions_policy_with_defer(self):
+        caddyfile = (ROOT / "deploy" / "Caddyfile").read_text(encoding="utf-8")
+        self.assertIn('Strict-Transport-Security "max-age=31536000; includeSubDomains"', caddyfile)
+        self.assertIn("Permissions-Policy", caddyfile)
+        self.assertIn("defer", caddyfile)
+        self.assertIn("import /etc/caddy/omeumes-route.caddy", caddyfile)
+        self.assertLess(caddyfile.index("header"), caddyfile.index("import /etc/caddy/omeumes-route.caddy"))
+
+    def test_route_app_forwards_client_ip_and_splits_static_cache(self):
+        route_app = (ROOT / "deploy" / "route-app.caddy.example").read_text(encoding="utf-8")
+        self.assertIn("header_up X-Client-IP {remote_host}", route_app)
+        self.assertIn("header_up -Authorization", route_app)
+        self.assertIn("@static path /_next/static/*", route_app)
+        self.assertIn("@dynamic not path /_next/static/*", route_app)
+        self.assertRegex(
+            route_app,
+            r"header @static \{\s+Cache-Control \"public, max-age=31536000, immutable\"\s+defer\s+\}",
+        )
+        self.assertRegex(
+            route_app,
+            r"header @dynamic \{\s+Cache-Control \"private, no-store\"\s+defer\s+\}",
+        )
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

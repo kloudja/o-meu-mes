@@ -1,3 +1,5 @@
+import { isIP } from 'node:net';
+
 const minute = 60_000;
 const day = 24 * 60 * minute;
 
@@ -20,8 +22,10 @@ export const policy = Object.freeze({
   attemptWindow: 15 * minute,
   attempts: 12,
   networkAttempts: 180,
+  accountNetworkAttempts: 180,
   day,
   dailyMail: 280,
+  dailySecurityMail: 80,
   maxDeliveries: 5,
   retry: minute,
   lease: minute,
@@ -36,6 +40,9 @@ export const policy = Object.freeze({
   operationalRetention: 30 * day,
   auditRetention: 90 * day,
   backupRetention: 30 * day,
+  maxOpenPrivacyCases: 10,
+  maxPrivacyMessagesPerCase: 50,
+  maxOwnedSpaces: 50,
   hashMemory: 19456,
   hashIterations: 2,
   minPassword: 15,
@@ -50,10 +57,66 @@ if (
   policy.rememberedIdle > policy.rememberedAbsolute ||
   policy.recent > policy.idle ||
   policy.transportTimeout >= policy.lease ||
+  policy.dailySecurityMail >= policy.dailyMail ||
   policy.minPassword > policy.maxPassword ||
   policy.otpWindow > 1
 ) {
   throw new Error('Os prazos ou limites da identidade são inválidos.');
+}
+
+/**
+ * Normalizes an IPv6 address into 8 lowercase 4-hex-digit groups, returning IPv4-mapped addresses as dotted IPv4.
+ * @param {string} address
+ */
+function normalizeIpv6(address) {
+  const expandSide = (part) => {
+    if (!part) return [];
+    const tokens = part.split(':');
+    const out = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      if (token.includes('.')) {
+        const octets = token.split('.').map(Number);
+        out.push(((octets[0] << 8) | octets[1]).toString(16).padStart(4, '0'));
+        out.push(((octets[2] << 8) | octets[3]).toString(16).padStart(4, '0'));
+      } else {
+        out.push(token.toLowerCase().padStart(4, '0'));
+      }
+    }
+    return out;
+  };
+  const doubleColon = address.indexOf('::');
+  let groups;
+  if (doubleColon === -1) {
+    groups = expandSide(address);
+  } else {
+    const left = expandSide(address.slice(0, doubleColon));
+    const right = expandSide(address.slice(doubleColon + 2));
+    const missing = 8 - left.length - right.length;
+    groups = [...left, ...Array(missing).fill('0000'), ...right];
+  }
+  if (groups.length === 8 && groups.slice(0, 5).every((g) => g === '0000') && groups[5] === 'ffff') {
+    const hi = parseInt(groups[6], 16);
+    const lo = parseInt(groups[7], 16);
+    return 'ip:' + [(hi >> 8) & 255, hi & 255, (lo >> 8) & 255, lo & 255].join('.');
+  }
+  return 'ip6:' + groups.slice(0, 4).join(':') + '::/64';
+}
+
+/**
+ * Resolves the trusted client network bucket for auth rate limiting.
+ * @param {Pick<Headers, 'get'>} headers
+ * @param {string | undefined} [runtime]
+ * @returns {string}
+ */
+export function trustedClientNetwork(headers, runtime = process.env.OMEUMES_RUNTIME) {
+  if (runtime !== 'hosted') return 'loopback';
+  const raw = headers.get('x-client-ip')?.trim() ?? '';
+  if (!raw || /[\s,]/.test(raw)) return 'unknown';
+  const version = isIP(raw);
+  if (version === 4) return 'ip:' + raw;
+  if (version === 6) return normalizeIpv6(raw);
+  return 'unknown';
 }
 
 /** @param {Record<string, string | undefined>} [env] */

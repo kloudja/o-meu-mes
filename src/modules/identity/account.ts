@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID, createHmac } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { hashSync, verifySync } from '@node-rs/argon2';
+import { hash, verify } from '@node-rs/argon2';
 import { TOTP, Secret } from 'otpauth';
 import { policy, type settings } from './policy.mjs';
 import { opaque, digest, seal, unseal } from './secrets.mjs';
@@ -48,20 +48,52 @@ type Challenge = {
   target: string;
   kind: 'verify' | 'reset' | 'email' | 'recoverEmail';
 };
+type PreparedAuth = {
+  verifiedUserId?: string;
+  verifiedHash?: string;
+  newHash?: string;
+};
+
 const userSql =
   'SELECT u.*,c.password_hash,c.totp,c.last_step FROM users u JOIN credentials c ON c.user_id=u.id ';
 // Argon2id (library default, also asserted against the persisted PHC prefix in tests).
 const encode = (value: string) =>
-  hashSync(value, { memoryCost: policy.hashMemory, timeCost: policy.hashIterations, parallelism: 1 });
-const dummyHash = encode(opaque());
+  hash(value, { memoryCost: policy.hashMemory, timeCost: policy.hashIterations, parallelism: 1 });
+let dummyHashPromise: Promise<string> | undefined;
+const getDummyHash = () => (dummyHashPromise ??= encode(opaque()));
+
+const publicActions = new Set([
+  'register',
+  'login',
+  'forgot',
+  'verify',
+  'reset',
+  'recoverMfa',
+  'recoverEmail',
+  'confirmEmail',
+]);
+const passwordActions = new Set([
+  'closeAccount',
+  'deleteSpace',
+  'cancelDeletion',
+  'cancelProposal',
+  'proposeTransfer',
+  'reauth',
+  'password',
+  'email',
+  'codes',
+  'disable',
+]);
+
 const invalid = 'Os dados de autenticação não são válidos.';
 const badLink = 'A ligação é inválida ou expirou. Pede uma nova ligação.';
 function deny(message = invalid, status = 403, field?: string): never {
   throw new IdentityError(message, status, field);
 }
-function verifyPass(user: User | undefined, password: string) {
-  const valid = verifySync(user?.password_hash ?? dummyHash, password);
+async function verifyPassAsync(user: User | undefined, password: string) {
+  const valid = await verify(user?.password_hash ?? (await getDummyHash()), password);
   if (!valid || !user) deny();
+  return { id: user.id, hash: user.password_hash };
 }
 function otpStep(secret: string, otp: string, now: number, last: number) {
   const totp = new TOTP({ secret, period: policy.otpPeriod, digits: 6, algorithm: 'SHA1' });
@@ -75,11 +107,11 @@ function verifyProof(
   db: DatabaseSync,
   config: Config,
   user: User,
-  password: string,
+  prepared: PreparedAuth,
   otp: string | undefined,
   now: number,
 ) {
-  verifyPass(user, password);
+  if (prepared.verifiedUserId !== user.id || prepared.verifiedHash !== user.password_hash) deny();
   if (user.totp) {
     if (!otp) deny('Introduz o código atual do autenticador.', 403, 'otp');
     const step = otpStep(unseal(config.key, 'totp:' + user.id, user.totp), otp, now, user.last_step);
@@ -115,7 +147,7 @@ export function verifiedUser(
   return session.user_id;
 }
 function loadUser(db: DatabaseSync, id: string) {
-  return db.prepare(userSql + 'WHERE u.id=?').get(id) as User;
+  return db.prepare(userSql + 'WHERE u.id=?').get(id) as User | undefined;
 }
 function byEmail(db: DatabaseSync, email: string) {
   return db.prepare(userSql + 'WHERE u.email=?').get(email) as User | undefined;
@@ -162,20 +194,33 @@ function lookupLink(db: DatabaseSync, token: string, now: number, kinds: string[
   if (!link || !kinds.includes(link.kind)) deny(badLink, 400);
   return link;
 }
-function limits(db: DatabaseSync, config: Config, subject: string, group: string, now: number) {
+function limits(
+  db: DatabaseSync,
+  config: Config,
+  subject: string,
+  group: string,
+  now: number,
+  network: string,
+  scope: 'public' | 'account',
+) {
   const key = (value: string) => createHmac('sha256', config.key).update(value).digest('hex');
-  const take = (id: string, max: number) => {
-    const row = db
-      .prepare(`INSERT INTO auth_limits VALUES (?,?,1) ON CONFLICT(id) DO UPDATE SET
-      count=CASE WHEN started+?<=excluded.started THEN 1 ELSE count+1 END,
-      started=CASE WHEN started+?<=excluded.started THEN excluded.started ELSE started END RETURNING count`)
-      .get(key(id), now, policy.attemptWindow, policy.attemptWindow);
-    return Number(row?.count) <= max;
-  };
-  // This closed loopback service shares one network budget. Never trust a forwarded IP header.
-  const network = take('loopback', policy.networkAttempts);
-  if (!network || !take(group + ':' + subject, policy.attempts))
-    deny('Demasiadas tentativas. Tenta novamente mais tarde.', 429);
+  const maxNetwork = scope === 'account' ? policy.accountNetworkAttempts : policy.networkAttempts;
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const take = (id: string, max: number) => {
+      const row = db
+        .prepare(`INSERT INTO auth_limits VALUES (?,?,1) ON CONFLICT(id) DO UPDATE SET
+        count=CASE WHEN started+?<=excluded.started THEN 1 ELSE count+1 END,
+        started=CASE WHEN started+?<=excluded.started THEN excluded.started ELSE started END RETURNING count`)
+        .get(key(id), now, policy.attemptWindow, policy.attemptWindow);
+      return Number(row?.count) <= max;
+    };
+    const allowed = take(scope + ':' + network, maxNetwork) && take(group + ':' + subject, policy.attempts);
+    db.exec('COMMIT');
+    if (!allowed) deny('Demasiadas tentativas. Tenta novamente mais tarde.', 429);
+  } finally {
+    if (db.isTransaction) db.exec('ROLLBACK');
+  }
 }
 export function assertIdentityAvailable(db: DatabaseSync) {
   if (!db.prepare('SELECT 1 FROM identity_control WHERE id=1 AND restored=0').get())
@@ -192,6 +237,7 @@ export function readIdentity(db: DatabaseSync, cookie: string, now: number): Ide
   const view: IdentityView = { account: null, sessions: [], documents, refresh: policy.refresh };
   if (!session) return view;
   const user = loadUser(db, session.user_id);
+  if (!user) return view;
   const delivery = db
     .prepare(
       "SELECT status FROM mail_jobs WHERE user_id=? AND kind IN('verify','email','recoverEmail') ORDER BY created DESC LIMIT 1",
@@ -233,24 +279,120 @@ export interface Result extends Feedback {
   cookie?: string;
   maxAge?: number;
 }
-export function executeIdentity(
+async function prepareAuth(
+  db: DatabaseSync,
+  config: Config,
+  input: Intent,
+  cookie: string,
+  now: number,
+  expectedAccount: string | null,
+): Promise<PreparedAuth> {
+  switch (input.action) {
+    case 'register': {
+      return { newHash: await encode(input.password) };
+    }
+    case 'login':
+    case 'recoverMfa': {
+      const account = byEmail(db, input.email);
+      const verified = await verifyPassAsync(account, input.password);
+      return { verifiedUserId: verified.id, verifiedHash: verified.hash };
+    }
+    case 'verify': {
+      const link = lookupLink(db, input.token, now, ['verify']);
+      const account = loadUser(db, link.user_id);
+      const verified = await verifyPassAsync(account, input.password);
+      return { verifiedUserId: verified.id, verifiedHash: verified.hash };
+    }
+    case 'reset': {
+      const link = lookupLink(db, input.token, now, ['reset']);
+      const account = loadUser(db, link.user_id);
+      if (!account?.verified || link.target !== account.email) deny(badLink);
+      return { newHash: await encode(input.newPassword) };
+    }
+    case 'confirmEmail': {
+      const link = lookupLink(db, input.token, now, ['email', 'recoverEmail']);
+      const account = loadUser(db, link.user_id);
+      if (!account?.verified || account.pending_email !== link.target || byEmail(db, link.target))
+        deny(badLink);
+      if (link.kind === 'recoverEmail') {
+        if (account.totp || !input.newPassword)
+          deny('Define uma nova palavra-passe para concluir a recuperação.', 400, 'newPassword');
+        return { newHash: await encode(input.newPassword) };
+      }
+      return {};
+    }
+    case 'forgot':
+    case 'recoverEmail':
+    case 'logout':
+      return {};
+  }
+
+  if (
+    ['closeAccount', 'deleteSpace', 'cancelDeletion', 'cancelProposal', 'proposeTransfer'].includes(
+      input.action,
+    ) &&
+    !expectedAccount
+  )
+    deny();
+  const session = validSession(db, cookie, now);
+  if (expectedAccount && session?.user_id !== expectedAccount)
+    deny('A conta ativa mudou. Consulta a sessão antes de repetir.', 409);
+  const user = session ? loadUser(db, session.user_id) : undefined;
+  if (!session || !user) deny('A sessão terminou. Volta a entrar.', 401);
+  if (input.action === 'activity' || input.action === 'resend') return {};
+  if (
+    user.lifecycle === 'PendingClosure' &&
+    !['deleteSpace', 'cancelDeletion', 'cancelProposal', 'proposeTransfer'].includes(input.action)
+  )
+    deny('Acesso restrito ao encerramento.');
+  if (session.scope === 'pending' || !user.verified) deny('É necessário confirmar o email.');
+  if (session.scope === 'replace' && input.action !== 'enroll' && input.action !== 'activate')
+    deny('Conclui a substituição do autenticador.');
+  if (
+    (input.action === 'revoke' || input.action === 'revokeAll') &&
+    session.authenticated + policy.recent <= now
+  )
+    deny('Confirma a tua identidade antes de gerir as sessões.', 428);
+
+  const prepared: PreparedAuth = {};
+  if (passwordActions.has(input.action) && 'password' in input && input.password !== undefined) {
+    const verified = await verifyPassAsync(user, input.password);
+    prepared.verifiedUserId = verified.id;
+    prepared.verifiedHash = verified.hash;
+  } else if (
+    input.action === 'enroll' &&
+    session.scope === 'account' &&
+    user.lifecycle !== 'PendingClosure'
+  ) {
+    if (user.totp) deny('Para substituir um autenticador perdido, usa a recuperação de acesso.');
+    const verified = await verifyPassAsync(user, input.password ?? '');
+    prepared.verifiedUserId = verified.id;
+    prepared.verifiedHash = verified.hash;
+  }
+  if (input.action === 'password') prepared.newHash = await encode(input.newPassword);
+  return prepared;
+}
+export async function executeIdentity(
   db: DatabaseSync,
   config: Config,
   input: Intent,
   cookie: string,
   clock?: number,
   expectedAccount: string | null = null,
-): Result {
+  network = 'loopback',
+): Promise<Result> {
   assertIdentityAvailable(db);
-  const now = clock ?? Date.now();
-  const session = validSession(db, cookie, now);
+  const preNow = clock ?? Date.now();
+  const session = validSession(db, cookie, preNow);
   if (!['activity', 'logout', 'revoke', 'revokeAll'].includes(input.action)) {
     const subject =
       'email' in input
         ? input.email
         : (session?.user_id ?? ('token' in input ? digest(input.token) : 'anonymous'));
-    limits(db, config, subject, input.action, now);
+    const scope = session && !publicActions.has(input.action) ? 'account' : 'public';
+    limits(db, config, subject, input.action, preNow, network, scope);
   }
+  const prepared = await prepareAuth(db, config, input, cookie, preNow, expectedAccount);
   db.exec('BEGIN IMMEDIATE');
   try {
     const now = clock ?? Date.now();
@@ -264,7 +406,7 @@ export function executeIdentity(
       deny();
     if (expectedAccount && validSession(db, cookie, now)?.user_id !== expectedAccount)
       deny('A conta ativa mudou. Consulta a sessão antes de repetir.', 409);
-    const result = apply(db, config, input, cookie, now);
+    const result = apply(db, config, input, cookie, now, prepared);
     db.exec('COMMIT');
     return result;
   } finally {
@@ -272,7 +414,14 @@ export function executeIdentity(
   }
 }
 
-function apply(db: DatabaseSync, config: Config, input: Intent, cookie: string, now: number): Result {
+function apply(
+  db: DatabaseSync,
+  config: Config,
+  input: Intent,
+  cookie: string,
+  now: number,
+  prepared: PreparedAuth,
+): Result {
   const session = validSession(db, cookie, now);
   const user = session ? loadUser(db, session.user_id) : undefined;
   const clear = { cookie: '', maxAge: 0 };
@@ -280,13 +429,13 @@ function apply(db: DatabaseSync, config: Config, input: Intent, cookie: string, 
   switch (input.action) {
     case 'register': {
       const invitation = input.invite ? registrationInvite(db, config, input.email, input.invite, now) : null;
-      const hash = encode(input.password);
+      const hashValue = prepared.newHash!;
       if (!byEmail(db, input.email)) {
         const id = randomUUID();
         db.prepare(
           'INSERT INTO users(id,first_name,last_name,email,country,adult_at,created) VALUES(?,?,?,?,?,?,?)',
         ).run(id, input.firstName, input.lastName, input.email, input.country, now, now);
-        db.prepare('INSERT INTO credentials(user_id,password_hash) VALUES(?,?)').run(id, hash);
+        db.prepare('INSERT INTO credentials(user_id,password_hash) VALUES(?,?)').run(id, hashValue);
         db.prepare("INSERT INTO acceptances VALUES(?,'terms',?,'PT','pt-PT',?)").run(id, input.terms, now);
         if (invitation)
           db.prepare('INSERT INTO registration_intents VALUES(?,?,?)').run(
@@ -294,7 +443,7 @@ function apply(db: DatabaseSync, config: Config, input: Intent, cookie: string, 
             invitation.digest,
             now + policy.unverifiedRetention,
           );
-        enqueue(db, config, loadUser(db, id), 'verify', input.email, now);
+        enqueue(db, config, loadUser(db, id)!, 'verify', input.email, now);
       }
       return {
         message:
@@ -303,11 +452,8 @@ function apply(db: DatabaseSync, config: Config, input: Intent, cookie: string, 
     }
     case 'login': {
       const account = byEmail(db, input.email);
-      if (!account) {
-        verifyPass(undefined, input.password);
-        deny();
-      }
-      verifyProof(db, config, account, input.password, input.otp, now);
+      if (!account) deny();
+      verifyProof(db, config, account, prepared, input.otp, now);
       signOut();
       return createSession(
         db,
@@ -333,7 +479,12 @@ function apply(db: DatabaseSync, config: Config, input: Intent, cookie: string, 
     case 'verify': {
       const link = lookupLink(db, input.token, now, ['verify']);
       const account = loadUser(db, link.user_id);
-      verifyPass(account, input.password);
+      if (
+        !account ||
+        prepared.verifiedUserId !== account.id ||
+        prepared.verifiedHash !== account.password_hash
+      )
+        deny();
       if (account.verified || account.email !== link.target) deny(badLink);
       db.prepare('UPDATE users SET verified=1 WHERE id=?').run(account.id);
       invalidate(db, account.id);
@@ -355,19 +506,21 @@ function apply(db: DatabaseSync, config: Config, input: Intent, cookie: string, 
     case 'reset': {
       const link = lookupLink(db, input.token, now, ['reset']);
       const account = loadUser(db, link.user_id);
-      if (!account.verified || link.target !== account.email) deny(badLink);
-      db.prepare('UPDATE credentials SET password_hash=? WHERE user_id=?').run(
-        encode(input.newPassword),
-        account.id,
-      );
+      if (!account?.verified || link.target !== account.email) deny(badLink);
+      db.prepare('UPDATE credentials SET password_hash=? WHERE user_id=?').run(prepared.newHash!, account.id);
       invalidate(db, account.id);
       enqueue(db, config, account, 'notice', account.email, now);
       return { message: 'Palavra-passe atualizada. Entra novamente.' };
     }
     case 'recoverMfa': {
       const account = byEmail(db, input.email);
-      verifyPass(account, input.password);
-      if (!account?.verified || account.lifecycle !== 'Active' || !account.totp) deny();
+      if (
+        !account ||
+        prepared.verifiedUserId !== account.id ||
+        prepared.verifiedHash !== account.password_hash
+      )
+        deny();
+      if (!account.verified || account.lifecycle !== 'Active' || !account.totp) deny();
       consumeCode(db, account.id, input.code);
       sessionsOff(db, account.id);
       signOut();
@@ -399,13 +552,13 @@ function apply(db: DatabaseSync, config: Config, input: Intent, cookie: string, 
     case 'confirmEmail': {
       const link = lookupLink(db, input.token, now, ['email', 'recoverEmail']);
       const account = loadUser(db, link.user_id);
-      if (!account.verified || account.pending_email !== link.target || byEmail(db, link.target))
+      if (!account?.verified || account.pending_email !== link.target || byEmail(db, link.target))
         deny(badLink);
       if (link.kind === 'recoverEmail') {
-        if (account.totp || !input.newPassword)
+        if (account.totp || !input.newPassword || !prepared.newHash)
           deny('Define uma nova palavra-passe para concluir a recuperação.', 400, 'newPassword');
         db.prepare('UPDATE credentials SET password_hash=? WHERE user_id=?').run(
-          encode(input.newPassword),
+          prepared.newHash,
           account.id,
         );
         db.prepare('DELETE FROM recovery_codes WHERE user_id=?').run(account.id);
@@ -449,7 +602,7 @@ function apply(db: DatabaseSync, config: Config, input: Intent, cookie: string, 
     deny('Confirma a tua identidade antes de gerir as sessões.', 428);
   switch (input.action) {
     case 'closeAccount': {
-      verifyProof(db, config, user, input.password, input.otp, now);
+      verifyProof(db, config, user, prepared, input.otp, now);
       db.prepare("UPDATE users SET lifecycle='PendingClosure' WHERE id=?").run(user.id);
       invalidate(db, user.id);
       db.prepare('DELETE FROM mail_jobs WHERE user_id=?').run(user.id);
@@ -463,7 +616,7 @@ function apply(db: DatabaseSync, config: Config, input: Intent, cookie: string, 
     case 'cancelProposal':
     case 'deleteSpace':
     case 'cancelDeletion': {
-      verifyProof(db, config, user, input.password, input.otp, now);
+      verifyProof(db, config, user, prepared, input.otp, now);
       const space = db
         .prepare('SELECT delete_due FROM spaces WHERE id=? AND owner_id=? AND IsDeleted=0')
         .get(input.spaceId, user.id);
@@ -500,11 +653,11 @@ function apply(db: DatabaseSync, config: Config, input: Intent, cookie: string, 
       return { message };
     }
     case 'proposeTransfer':
-      verifyProof(db, config, user, input.password, input.otp, now);
+      verifyProof(db, config, user, prepared, input.otp, now);
       proposeTransfer(db, input.spaceId, user.id, input.memberId, now);
       return { message: 'Proposta de transferência criada.' };
     case 'reauth': {
-      verifyProof(db, config, user, input.password, input.otp, now);
+      verifyProof(db, config, user, prepared, input.otp, now);
       const next = opaque();
       db.prepare(
         'UPDATE sessions SET digest=?,authenticated=?,enrollment=NULL,enrollment_until=NULL WHERE id=?',
@@ -529,15 +682,12 @@ function apply(db: DatabaseSync, config: Config, input: Intent, cookie: string, 
       sessionsOff(db, user.id);
       return clear;
     case 'password':
-      verifyProof(db, config, user, input.password, input.otp, now);
-      db.prepare('UPDATE credentials SET password_hash=? WHERE user_id=?').run(
-        encode(input.newPassword),
-        user.id,
-      );
+      verifyProof(db, config, user, prepared, input.otp, now);
+      db.prepare('UPDATE credentials SET password_hash=? WHERE user_id=?').run(prepared.newHash!, user.id);
       enqueue(db, config, user, 'notice', user.email, now);
       return { ...renew(), message: 'Palavra-passe atualizada. As outras sessões terminaram.' };
     case 'email':
-      verifyProof(db, config, user, input.password, input.otp, now);
+      verifyProof(db, config, user, prepared, input.otp, now);
       if (input.newEmail === user.email) deny('Escolhe um endereço diferente.', 400, 'newEmail');
       db.prepare("DELETE FROM challenges WHERE user_id=? AND kind IN('email','recoverEmail')").run(user.id);
       db.prepare('UPDATE users SET pending_email=? WHERE id=?').run(input.newEmail, user.id);
@@ -545,12 +695,12 @@ function apply(db: DatabaseSync, config: Config, input: Intent, cookie: string, 
       enqueue(db, config, user, 'notice', user.email, now);
       return { message: 'Confirma o novo endereço. O endereço atual mantém-se até à confirmação.' };
     case 'codes':
-      verifyProof(db, config, user, input.password, input.otp, now);
+      verifyProof(db, config, user, prepared, input.otp, now);
       return { ...renew(), codes: rotateCodes(db, user.id) };
     case 'enroll': {
       if (session.scope === 'account' && user.lifecycle !== 'PendingClosure') {
         if (user.totp) deny('Para substituir um autenticador perdido, usa a recuperação de acesso.');
-        verifyProof(db, config, user, input.password ?? '', undefined, now);
+        verifyProof(db, config, user, prepared, undefined, now);
       }
       const secret = new Secret({ size: 20 }).base32;
       db.prepare('UPDATE sessions SET enrollment=?,enrollment_until=?,authenticated=? WHERE id=?').run(
@@ -585,7 +735,7 @@ function apply(db: DatabaseSync, config: Config, input: Intent, cookie: string, 
     }
     case 'disable':
       if (!user.totp) deny();
-      verifyProof(db, config, user, input.password, input.otp, now);
+      verifyProof(db, config, user, prepared, input.otp, now);
       db.prepare('UPDATE credentials SET totp=NULL,last_step=-1 WHERE user_id=?').run(user.id);
       enqueue(db, config, user, 'notice', user.email, now);
       return { ...renew(), codes: rotateCodes(db, user.id), message: 'Autenticador desativado.' };

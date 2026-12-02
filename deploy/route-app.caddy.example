@@ -1,6 +1,17 @@
 # Application sign-in and permissions are enforced by the application.
-header Cache-Control "private, no-store"
+@static path /_next/static/*
+@dynamic not path /_next/static/*
+header @static {
+    Cache-Control "public, max-age=31536000, immutable"
+    defer
+}
+header @dynamic {
+    Cache-Control "private, no-store"
+    defer
+}
 reverse_proxy 127.0.0.1:3000 {
     # Sessions use cookies; do not forward stale browser Basic credentials.
     header_up -Authorization
+    # Overwrite any client-supplied header with the verified TCP peer IP.
+    header_up X-Client-IP {remote_host}
 }

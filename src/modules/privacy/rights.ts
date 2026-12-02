@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import { unseal } from '../identity/secrets.mjs';
 import { IdentityError } from '../identity/error';
+import { policy } from '../identity/policy.mjs';
 import { filterFor, redact } from './redaction.mjs';
 
 const message = z.string().trim().min(1).max(2000);
@@ -74,6 +75,12 @@ export function rights(
   if (p.action === 'submit') {
     if (!handler || !available || handler === user)
       throw new IdentityError('O canal de direitos aguarda um destinatário habilitado.', 503);
+    const openCases = Number(
+      db.prepare('SELECT count(*) AS n FROM privacy_cases WHERE subject=? AND closed IS NULL').get(user)?.n ??
+        0,
+    );
+    if (openCases >= policy.maxOpenPrivacyCases)
+      throw new IdentityError('Atingiste o limite de pedidos de privacidade em aberto.', 429);
     const caseId = randomUUID();
     db.prepare(
       "INSERT INTO privacy_cases(id,subject,handler,received,due,state) VALUES(?,?,?,?,?,'open')",
@@ -85,6 +92,12 @@ export function rights(
   if (!record) throw denied();
   if (p.action === 'reply') {
     if (record.subject !== user || record.closed !== null) throw denied();
+    const replies = Number(
+      db.prepare("SELECT count(*) AS n FROM privacy_messages WHERE case_id=? AND sender='Titular'").get(p.id)
+        ?.n ?? 0,
+    );
+    if (replies >= policy.maxPrivacyMessagesPerCase)
+      throw new IdentityError('Este pedido atingiu o limite de mensagens do titular.', 429);
     add(p.id, 'Titular', p.text);
     db.prepare("UPDATE privacy_cases SET state='open' WHERE id=?").run(p.id);
   } else {
