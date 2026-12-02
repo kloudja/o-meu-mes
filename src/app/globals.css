@@ -371,6 +371,7 @@ html{font-family:var(--font)}
 .savings-outflows-title{font-size:12px}
 .savings-outflows{margin-bottom:12px}
 .savings-card .text-button{min-height:44px}
+.savings-object-actions{margin-top:8px;padding-top:6px;border-top:1px solid var(--line);justify-content:space-between}
 .saving-preview p+p{margin-top:6px}
 #initial-plan{scroll-margin-top:82px}
 @media(min-width:1051px){

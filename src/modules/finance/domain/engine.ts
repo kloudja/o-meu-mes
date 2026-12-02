@@ -2,7 +2,7 @@ import { aid, rid, type State, type Month, type Line, type Event } from './model
 import { amount, sum, fail, validDate, validPeriod, validId, validName } from './validation';
 import { accountFunding, transferRoutes } from './funding';
 import { money } from './money';
-import { activeEvents, realized, completed, pending, effects, balance, plannedSource, planTotal, canDeleteAccount, occurrenceLineId, linkableExpenses, savingGoals, freeSaving, defaultReserveInitial, sourceTotals, summary, totalUnallocated, accumulatedTotal, unassignedExpenseTotal } from './projections';
+import { activeEvents, autoSavingLineId, realized, completed, pending, effects, balance, plannedSource, planTotal, canDeleteAccount, canDeleteReserve, occurrenceLineId, linkableExpenses, reserveExpenseFinancing, savingGoals, freeSaving, defaultReserveInitial, sourceTotals, summary, totalUnallocated, accumulatedTotal, unassignedExpenseTotal } from './projections';
 import { newMonth } from './months';
 import { type FinancialAction, type SavingEntry, type Action, canonical } from './actions';
 export { DomainError } from './validation';
@@ -26,6 +26,105 @@ function validateResult(s:State,m:Month){
   for(const source of Object.keys(m.initials))sourceTotals(s,m,source);
   // Validate all visible aggregate balances as well as each origin separately.
   sum([...s.accounts.map(a=>aid(a.id)),...s.reserves.map(r=>rid(r.id))].map(k=>balance(m,k)??0));
+}
+function syncAutoSavings(
+  s:State,
+  m:Month,
+  options?:{expenseId?:string;fundingAccountId?:string;skipAutoLineId?:string},
+){
+  const activeAutoId=(expenseId:string,reserveId:string)=>{
+    const baseId=autoSavingLineId(expenseId,reserveId);
+    const open=m.lines.find(l=>l.kind==='saving'&&l.sourceExpenseId===expenseId&&l.reserveId===reserveId&&!completed(m,l.id));
+    if(open)return open.id;
+    const blocked=(id:string)=>{
+      if(m.lines.some(l=>l.id===id))return true;
+      const inRemoved=m.removedLines?.some(l=>l.id===id);
+      return !!inRemoved&&m.events.some(e=>e.lineId===id);
+    };
+    if(!blocked(baseId))return baseId;
+    let suffix=2;
+    while(blocked(`${baseId}:${suffix}`))suffix++;
+    return `${baseId}:${suffix}`;
+  };
+  const desired=new Map<string,{expense:Line;reserveId:string;extraNeeded:number}>();
+  const knownReserves=new Set<string>();
+  for(const reserve of s.reserves){
+    const report=reserveExpenseFinancing(s,m,reserve.id);
+    if(!report.known)continue;
+    knownReserves.add(reserve.id);
+    for(const item of report.items){
+      if(item.extraNeeded<=0)continue;
+      const autoId=activeAutoId(item.expenseId,reserve.id);
+      if(autoId===options?.skipAutoLineId)continue;
+      const expense=m.lines.find(l=>l.id===item.expenseId);
+      if(expense)desired.set(autoId,{expense,reserveId:reserve.id,extraNeeded:item.extraNeeded});
+    }
+  }
+  const active=activeEvents(m);
+  const keepOrRemove:Line[]=[];
+  for(const line of m.lines){
+    if(line.kind!=='saving'||!line.sourceExpenseId){keepOrRemove.push(line);continue;}
+    if(desired.has(line.id)){keepOrRemove.push(line);continue;}
+    if(!knownReserves.has(line.reserveId??'')){
+      const parentExpense=m.lines.find(l=>l.id===line.sourceExpenseId);
+      if(parentExpense&&parentExpense.kind==='expense'&&parentExpense.reserveId===line.reserveId){
+        keepOrRemove.push(line);
+        continue;
+      }
+    }
+    const hasActiveEvents=active.some(e=>e.lineId===line.id);
+    const hasAnyEvents=m.events.some(e=>e.lineId===line.id);
+    if(hasActiveEvents){
+      const updated={...line,plan:completed(m,line.id)?line.plan:realized(m,line.id)};
+      const parentExists=m.lines.some(l=>l.id===line.sourceExpenseId&&l.kind==='expense'&&l.reserveId===line.reserveId);
+      if(!parentExists)delete updated.sourceExpenseId;
+      keepOrRemove.push(updated);
+    }else if(hasAnyEvents){
+      const archivedLine={...line};
+      delete archivedLine.sourceExpenseId;
+      m.removedLines=m.removedLines?.filter(x=>x.id!==line.id)??[];
+      m.removedLines.push(archivedLine);
+    }else{
+      m.removedLines=m.removedLines?.filter(x=>x.id!==line.id)??[];
+      m.removedLines.push(structuredClone(line));
+    }
+  }
+  m.lines=keepOrRemove;
+  for(const [autoId,{expense,reserveId,extraNeeded}] of desired){
+    const reserve=s.reserves.find(r=>r.id===reserveId)!;
+    const idx=m.lines.findIndex(l=>l.id===autoId);
+    const existing=idx>=0?m.lines[idx]:m.removedLines?.find(l=>l.id===autoId);
+    if(idx>=0&&completed(m,autoId))continue;
+    const hasEvents=m.events.some(e=>e.lineId===autoId);
+    let accountId=existing?.accountId;
+    if(options?.expenseId===expense.id&&options.fundingAccountId){
+      const chosen=s.accounts.find(a=>a.id===options.fundingAccountId&&!a.archived&&!a.restricted);
+      if(!chosen)fail('ACCOUNT','Escolha uma conta principal válida e ativa para o reforço automático.');
+      accountId=chosen.id;
+    }else if(!(hasEvents&&accountId)||!s.accounts.some(a=>a.id===accountId&&!a.restricted&&(hasEvents||!a.archived))){
+      accountId=s.accounts.find(a=>a.id===reserve.accountId&&!a.archived&&!a.restricted)?.id
+        ??s.accounts.find(a=>!a.archived&&!a.restricted)?.id
+        ??reserve.accountId;
+    }
+    const existingCategory=existing?.categoryId&&s.categories.some(c=>c.id===existing.categoryId&&!c.archived)?existing.categoryId:'';
+    const nextPlan=sum([realized(m,autoId),extraNeeded]);
+    const nextLine:Line={
+      id:autoId,
+      name:`Reforço · ${expense.name}`,
+      kind:'saving',
+      plan:nextPlan,
+      accountId,
+      categoryId:existingCategory,
+      reserveId,
+      dueDate:expense.dueDate,
+      sourceExpenseId:expense.id,
+    };
+    if(idx>=0)m.lines[idx]=nextLine;
+    else{
+      if(m.removedLines)m.removedLines=m.removedLines.filter(l=>l.id!==autoId);
+      m.lines.push(nextLine);
+    }
+  }
 }
 export function transact(state:State,action:Action,requestId:string):State {
   validId(requestId);
@@ -130,6 +229,9 @@ export function transact(state:State,action:Action,requestId:string):State {
       if(a.source!==aid(l.accountId))fail('SOURCE','O reforço deve sair da conta principal indicada.');
       const r=s.reserves.find(r=>r.id===l.reserveId);
       if(!r)fail('RESERVE','Escolha uma poupança de destino válida.');
+      const bank=aid(r.accountId),bankAccount=sourceInfo(bank).account;
+      if(!bankAccount||(bankAccount.archived&&!Object.hasOwn(correction?.deltas??{},bank)))fail('DESTINATION','O banco da poupança está arquivado.');
+      if(a.source!==bank)fail('SOURCE','Um reforço a partir de outro banco requer transferência intermédia. Utilize o registo de poupança.');
     }
     if(a.reserveAfter!==undefined&&(l.kind!=='expense'||!reserve||m.initials[a.source]!=null||Object.hasOwn(a.initials??{},a.source)||a.includedInTotal))
       fail('RESERVE_BALANCE','Só pode indicar o total após o pagamento quando a poupança ainda está por confirmar.');
@@ -165,7 +267,7 @@ export function transact(state:State,action:Action,requestId:string):State {
       n=total.adjustment;
       allocations=total.allocations;
     }
-    if(n===0&&a.total&&!a.complete)return;
+    if(n===0&&a.total&&!a.complete){knownBalance(a.source);return;}
     requireMovementAmount(n,a.complete);
     if(reserve){
       if(a.reserveAfter!==undefined){
@@ -236,8 +338,9 @@ export function transact(state:State,action:Action,requestId:string):State {
       m.snapshot={date:command.date,lines:structuredClone(m.lines),catalog:structuredClone({accounts:s.accounts,categories:s.categories,reserves:s.reserves}),reminderDates};
       break;
     }
-    case 'initial':applyInitials({[command.source]:command.amount},[command.source]);break;
+    case 'initial':applyInitials({[command.source]:command.amount},[command.source]);syncAutoSavings(s,m);break;
     case 'line':{
+      command.line.name=command.line.name.trim();
       const lines=command.target==='base'?s.base:m.lines,i=lines.findIndex(l=>l.id===command.line.id),old=lines[i];validateLine(command.line,old);
       if(command.line.dueDate!==undefined){
         if(command.target==='base')fail('DATE','A data prevista pertence a um mês específico.');
@@ -257,11 +360,20 @@ export function transact(state:State,action:Action,requestId:string):State {
         if(old||command.target||!['expense','income'].includes(l.kind)||command.execution.source!==plannedSource(l))
           fail('COMMAND','A execução imediata deve pertencer a uma nova despesa ou recebimento e usar a origem indicada.');
         if(command.execution.amount===0)fail('AMOUNT','Indique um montante superior a zero.');
-        financial({...command.execution,type:'execute',lineId:l.id,complete:!l.variable,description:l.variable?command.execution.description:undefined});
+        financial({...command.execution,type:'execute',lineId:l.id,complete:!l.variable,description:l.kind==='expense'?command.execution.description:undefined});
+      }
+      if(command.target!=='base'){
+        syncAutoSavings(
+          s,
+          m,
+          command.line.kind==='expense'&&command.line.reserveId
+            ?{expenseId:command.line.id,fundingAccountId:command.reserveFundingAccountId}
+            :undefined,
+        );
       }
       break;
     }
-    case 'save':saving(command);break;
+    case 'save':saving(command);syncAutoSavings(s,m);break;
     case 'associateSaving':{
       const goal=m.lines.find(l=>l.id===command.lineId&&l.kind==='saving'&&l.reserveId);
       const parent=activeEvents(m).find(e=>e.id===command.eventId);
@@ -273,24 +385,36 @@ export function transact(state:State,action:Action,requestId:string):State {
       if(!command.amount||remaining===null||command.amount>remaining||command.amount>freeSaving(m,parent,goal.reserveId!))
         fail('AMOUNT','Indique um valor até ao montante ainda disponível no reforço e em falta no objetivo.');
       event({lineId:goal.id,amount:command.amount,date:parent.date,note:'Reforço existente associado ao objetivo',type:'savingAssociation',deltas:{},savingParentId:parent.id});
+      syncAutoSavings(s,m);
       break;
     }
     case 'removeLine':{
       const lines=command.target==='base'?s.base:m.lines,i=lines.findIndex(l=>l.id===command.id);if(i<0)fail('LINE','Movimento não encontrado.');
+      const removed=lines[i];
       if(command.target!=='base'){
         if(activeEvents(m).some(e=>e.lineId===command.id))fail('HISTORY','Anule os registos desta linha antes de a remover.');
-        (m.removedLines??=[]).push(structuredClone(lines[i]));
+        if(removed.sourceExpenseId&&removed.reserveId){
+          const parent=m.lines.find(l=>l.id===removed.sourceExpenseId&&l.kind==='expense'&&l.reserveId===removed.reserveId);
+          if(parent&&reserveExpenseFinancing(s,m,removed.reserveId).byExpense.get(parent.id)?.extraNeeded){
+            fail('HISTORY','Este reforço automático é necessário para cobrir a despesa associada. Edite ou remova a despesa de origem para alterar o financiamento.');
+          }
+        }
+        (m.removedLines??=[]).push(structuredClone(removed));
         for(const o of m.occurrences)if(o.lineId===command.id){o.state='open';delete o.lineId;}
       }
-      lines.splice(i,1);break;
+      lines.splice(i,1);
+      if(command.target!=='base')syncAutoSavings(s,m,removed.sourceExpenseId?{skipAutoLineId:removed.id}:undefined);
+      break;
     }
-    case 'execute':case 'transfer':case 'reconcile':financial(command);break;
+    case 'execute':case 'transfer':case 'reconcile':financial(command);syncAutoSavings(s,m);break;
     case 'recordSuggestedTransfers':{
       const routes=transferRoutes(accountFunding(s,m).suggestions);
       if(command.period!==m.period||!routes.length||canonical(routes)!==canonical(command.routes))
         fail('BATCH_CHANGED','As transferências sugeridas mudaram. Reveja a lista ou registe individualmente o que já fez no banco.');
       for(const [index,route] of routes.entries()){
         financial({type:'transfer',date:command.date,...route},undefined,`${requestId}:transfer:${index}`);
+        const created=m.events.at(-1);
+        if(created)created.groupId=requestId;
       }
       break;
     }
@@ -301,6 +425,7 @@ export function transact(state:State,action:Action,requestId:string):State {
       if(reinforcement&&reinforcement!==entry)reverseEvent(reinforcement);
       if(entry.saving?.transferId)reverseEvent(activeEvent(entry.saving.transferId));
       for(const e of activeEvents(m))if(e.savingParentId&&(e.savingParentId===entry.id||e.savingParentId===reinforcement?.id))reverseEvent(e);
+      syncAutoSavings(s,m);
       break;
     }
     case 'correct':{
@@ -318,7 +443,9 @@ export function transact(state:State,action:Action,requestId:string):State {
         const transfer=m.events.find(e=>e.id===`${requestId}:transfer`);
         if(transfer)transfer.groupId=requestId;
       }else financial(a,old);
-      const replacement=m.events.find(e=>e.id===requestId);if(!replacement)fail('CORRECTION','A correção deve criar um registo; use Anular para retirar o ajuste.');replacement.corrects=old.id;replacement.groupId=requestId;break;
+      const replacement=m.events.find(e=>e.id===requestId);if(!replacement)fail('CORRECTION','A correção deve criar um registo; use Anular para retirar o ajuste.');replacement.corrects=old.id;replacement.groupId=requestId;
+      syncAutoSavings(s,m);
+      break;
     }
     case 'occurrence':{
       const o=m.occurrences.find(o=>o.id===command.id);if(!o||o.state!=='open')fail('OCCURRENCE','Este lembrete já foi tratado.');
@@ -335,10 +462,11 @@ export function transact(state:State,action:Action,requestId:string):State {
         const removed=m.removedLines?.find(l=>l.id===id);
         m.lines.push(removed?structuredClone(removed):{id,name:o.name,kind:'expense',plan:o.amount,accountId:o.accountId,categoryId:'',reserveId:o.reserveId});
         m.removedLines=m.removedLines?.filter(l=>l.id!==id);o.lineId=id;
+        syncAutoSavings(s,m);
       }else fail('COMMAND','Ação de lembrete inválida.');o.state='linked';break;
     }
     case 'recurring':{
-      const r=command.definition;validId(r.id);validName(r.name);validDate(r.date);if(r.amount!==null)amount(r.amount);if(!['monthly','annual'].includes(r.frequency)||typeof r.active!=='boolean')fail('RECURRING','Definição recorrente inválida.');
+      const r={...command.definition,name:command.definition.name.trim()};validId(r.id);validName(r.name);validDate(r.date);if(r.amount!==null)amount(r.amount);if(!['monthly','annual'].includes(r.frequency)||typeof r.active!=='boolean')fail('RECURRING','Definição recorrente inválida.');
       if(r.reminderText!==undefined||r.reminderDays!==undefined){
         if(typeof r.reminderText!=='string'||!r.reminderText.trim()||r.reminderText.trim().length>200||!Number.isInteger(r.reminderDays)||r.reminderDays!<0||r.reminderDays!>365)
           fail('REMINDER','Escreva um lembrete até 200 caracteres e indique entre 0 e 365 dias de antecedência.');
@@ -350,18 +478,122 @@ export function transact(state:State,action:Action,requestId:string):State {
       const i=s.recurring.findIndex(x=>x.id===r.id);if(i<0)s.recurring.push(r);else s.recurring[i]=r;break;
     }
     case 'reserve':{
-      const r=command.reserve;validId(r.id);validName(r.name);
-      const a=s.accounts.find(a=>a.id===r.accountId&&!a.archived&&!a.restricted);
-      if(!a)fail('ACCOUNT','Escolha uma conta principal válida para a poupança.');
+      const r={...command.reserve,name:command.reserve.name.trim()};validId(r.id);validName(r.name);
       const old=s.reserves.find(x=>x.id===r.id);
-      if(old&&old.accountId!==r.accountId)fail('HISTORY','A conta de uma poupança existente não pode ser alterada.');
-      if(old)s.reserves[s.reserves.indexOf(old)]=r;else s.reserves.push(r);
+      const sameAccount=!!old&&old.accountId===r.accountId;
+      const a=s.accounts.find(a=>a.id===r.accountId&&!a.restricted&&(sameAccount||!a.archived));
+      if(!a)fail('ACCOUNT','Escolha uma conta principal válida para a poupança.');
+      if(old&&!sameAccount){
+        const oldBankId=old.accountId,newBankId=r.accountId;
+        const oldSource=aid(oldBankId),newSource=aid(newBankId),resSource=rid(r.id);
+        const oldAccount=s.accounts.find(x=>x.id===oldBankId);
+        if(command.initials)applyInitials(command.initials,[newSource]);
+        s.reserves[s.reserves.indexOf(old)]=r;
+        const migrateLine=(l:Line)=>{
+          if(l.reserveId!==r.id)return;
+          if(l.kind==='expense')l.accountId=newBankId;
+          else if(l.kind==='saving'&&l.accountId===oldBankId)l.accountId=newBankId;
+        };
+        for(const l of s.base)migrateLine(l);
+        for(const rec of s.recurring)if(rec.reserveId===r.id)rec.accountId=newBankId;
+        for(const period of Object.keys(s.months).sort()){
+          const month=s.months[period];
+          // Regra 4: nunca reescrever month.snapshot.
+          for(const l of month.lines)migrateLine(l);
+          for(const l of month.removedLines??[])migrateLine(l);
+          for(const o of month.occurrences)if(o.reserveId===r.id)o.accountId=newBankId;
+          const byId=new Map(month.events.map(ev=>[ev.id,ev]));
+          const migratedIds=new Set<string>();
+          const refreshNames=(ev:Event)=>{
+            if(!ev.sourceNames)return;
+            if(Object.hasOwn(ev.sourceNames,oldSource)&&!Object.hasOwn(ev.deltas,oldSource)){
+              delete ev.sourceNames[oldSource];
+            }
+            if(Object.hasOwn(ev.deltas,newSource))ev.sourceNames[newSource]=a.name;
+            if(Object.hasOwn(ev.deltas,oldSource)&&!Object.hasOwn(ev.sourceNames,oldSource)&&oldAccount){
+              ev.sourceNames[oldSource]=oldAccount.name;
+            }
+          };
+          for(const ev of month.events){
+            if(ev.reverses)continue;
+            let touched=false;
+            if(ev.type==='saving'&&ev.saving?.reserveId===r.id){
+              if(Object.hasOwn(ev.deltas,oldSource)){
+                ev.deltas[newSource]=ev.deltas[oldSource];
+                delete ev.deltas[oldSource];
+                touched=true;
+              }
+              if(ev.saving.transferId){
+                const tr=byId.get(ev.saving.transferId);
+                if(tr&&!tr.reverses){
+                  const transferred=sum([ev.amount,ev.saving.extra]);
+                  if(Object.hasOwn(tr.deltas,newSource)&&Object.hasOwn(tr.deltas,oldSource)){
+                    tr.deltas={};
+                  }else if(!Object.keys(tr.deltas).length&&transferred>0){
+                    tr.deltas={[oldSource]:-transferred,[newSource]:transferred};
+                  }else if(Object.hasOwn(tr.deltas,oldSource)){
+                    tr.deltas[newSource]=tr.deltas[oldSource];
+                    delete tr.deltas[oldSource];
+                  }
+                  refreshNames(tr);
+                  migratedIds.add(tr.id);
+                }
+              }
+              if(ev.line?.reserveId===r.id&&ev.line.accountId===oldBankId){ev.line.accountId=newBankId;touched=true;}
+            }else if(ev.type==='execution'&&ev.line?.kind==='saving'&&ev.line.reserveId===r.id){
+              if(Object.hasOwn(ev.deltas,oldSource)){
+                ev.deltas[newSource]=ev.deltas[oldSource];
+                delete ev.deltas[oldSource];
+                touched=true;
+              }
+              if(ev.line.accountId===oldBankId){ev.line.accountId=newBankId;touched=true;}
+            }else if(ev.type==='transfer'&&Object.hasOwn(ev.deltas,resSource)&&Object.hasOwn(ev.deltas,oldSource)){
+              ev.deltas[newSource]=ev.deltas[oldSource];
+              delete ev.deltas[oldSource];
+              touched=true;
+            }else if(ev.line?.reserveId===r.id&&ev.line.accountId===oldBankId){
+              ev.line.accountId=newBankId;
+              touched=true;
+            }
+            if(touched){
+              refreshNames(ev);
+              migratedIds.add(ev.id);
+            }
+          }
+          for(const ev of month.events){
+            if(!ev.reverses||!migratedIds.has(ev.reverses))continue;
+            const orig=byId.get(ev.reverses)!;
+            ev.deltas=Object.fromEntries(Object.entries(orig.deltas).map(([k,d])=>[k,-d]));
+            if(orig.line)ev.line=structuredClone(orig.line);
+            refreshNames(ev);
+          }
+          const needsNewBankInitial=month.events.some(ev=>
+            (migratedIds.has(ev.id)||(ev.reverses&&migratedIds.has(ev.reverses)))&&(ev.deltas[newSource]??0)!==0&&!ev.voided);
+          if(needsNewBankInitial&&month.initials[newSource]==null){
+            fail('INITIAL',`${a.name} (${period}): saldo inicial por indicar para migrar movimentos de ${oldAccount?.name??oldBankId}.`);
+          }
+          syncAutoSavings(s,month);
+          validateResult(s,month);
+        }
+      }else if(old){
+        s.reserves[s.reserves.indexOf(old)]=r;
+      }else{
+        s.reserves.push(r);
+      }
+      break;
+    }
+    case 'deleteReserve':{
+      validId(command.id);
+      if(!s.reserves.some(r=>r.id===command.id))fail('RESERVE','A poupança já não existe.');
+      if(!canDeleteReserve(s,command.id))fail('HISTORY','Esta poupança tem saldos, movimentos, referências no plano ou planos iniciais guardados e não pode ser eliminada.');
+      s.reserves=s.reserves.filter(r=>r.id!==command.id);
+      for(const month of Object.values(s.months))delete month.initials[rid(command.id)];
       break;
     }
     case 'account':{
-      const a=command.account;validId(a.id);validName(a.name);if(typeof a.restricted!=='boolean')fail('ACCOUNT','Tipo de conta inválido.');
+      const a={...command.account,name:command.account.name.trim()};validId(a.id);validName(a.name);if(typeof a.restricted!=='boolean')fail('ACCOUNT','Tipo de conta inválido.');
       const i=s.accounts.findIndex(x=>x.id===a.id);
-      if(s.accounts.some(x=>x.id!==a.id&&x.name===a.name))fail('NAME','Já existe uma conta com esse nome.');
+      if(s.accounts.some(x=>x.id!==a.id&&x.name.trim().toLocaleLowerCase('pt-PT')===a.name.toLocaleLowerCase('pt-PT')))fail('NAME','Já existe uma conta com esse nome.');
       if(i>=0&&s.accounts[i].restricted!==a.restricted)fail('HISTORY','O tipo de uma conta existente não pode reclassificar os meses. Crie outra conta.');
       // Old account confirmations can still be replayed. The migration owns their former defaults.
       const {baseInitial: _legacy,...account}=a as typeof a & {baseInitial?:number|null};
@@ -377,7 +609,7 @@ export function transact(state:State,action:Action,requestId:string):State {
       break;
     }
     case 'category':{
-      const c=command.category;validId(c.id);validName(c.name);if(s.categories.some(x=>x.id!==c.id&&x.name===c.name))fail('NAME','Já existe uma categoria com esse nome.');const i=s.categories.findIndex(x=>x.id===c.id);if(i<0)s.categories.push(c);else s.categories[i]=c;break;
+      const c={...command.category,name:command.category.name.trim()};validId(c.id);validName(c.name);if(s.categories.some(x=>x.id!==c.id&&x.name.trim().toLocaleLowerCase('pt-PT')===c.name.toLocaleLowerCase('pt-PT')))fail('NAME','Já existe uma categoria com esse nome.');const i=s.categories.findIndex(x=>x.id===c.id);if(i<0)s.categories.push(c);else s.categories[i]=c;break;
     }
     default:fail('COMMAND','Comando desconhecido.');
   }

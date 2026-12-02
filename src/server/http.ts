@@ -76,6 +76,7 @@ export async function spaceRoute(
     const db = connect(path, 5000);
     try {
       db.exec(write ? 'BEGIN IMMEDIATE' : 'BEGIN');
+      const now = Date.now();
       const cookie = request.cookies.get(config.secure ? '__Host-omeumes' : 'omeumes-session')?.value ?? '';
       const userId = verifiedUser(
         db,
@@ -84,7 +85,6 @@ export async function spaceRoute(
         route === 'privacy' || route === 'closure',
       );
       if (route === 'closure') {
-        const now = Date.now();
         const spaces = db
           .prepare(
             'SELECT id,name,delete_due FROM spaces WHERE owner_id=? AND IsDeleted=0 AND (delete_due IS NULL OR delete_due>?)',
@@ -108,24 +108,24 @@ export async function spaceRoute(
       }
       let result;
       if (route === 'privacy') {
-        const s = validSession(db, cookie, Date.now());
+        const s = validSession(db, cookie, now);
         const operator =
           userId === process.env.OMEUMES_RIGHTS_HANDLER &&
           !!s &&
-          s.authenticated + policy.recent > Date.now() &&
+          s.authenticated + policy.recent > now &&
           !!db
             .prepare(
               "SELECT 1 FROM credentials JOIN users ON users.id=credentials.user_id WHERE user_id=? AND totp IS NOT NULL AND lifecycle='Active'",
             )
             .get(userId);
-        result = rights(db, userId, operator, input, Date.now(), config.key);
-      } else if (route === 'export') result = spaceExport(db, spaceId!, userId, input, Date.now());
+        result = rights(db, userId, operator, input, now, config.key);
+      } else if (route === 'export') result = spaceExport(db, spaceId!, userId, input, now);
       else if (route === 'spaces') {
         if (write) {
           const parsed = spaceInput.safeParse(input);
           if (!parsed.success) throw new IdentityError('Indica um nome entre 1 e 80 caracteres.', 422);
           validId(parsed.data.requestId);
-          result = { space: createSpace(db, userId, parsed.data.name, parsed.data.requestId) };
+          result = { space: createSpace(db, userId, parsed.data.name, parsed.data.requestId, now) };
         } else {
           result = {
             spaces: db
@@ -134,7 +134,7 @@ export async function spaceRoute(
                   AND other.IsDeleted=0) AS shared
                 FROM memberships m JOIN spaces s ON s.id=m.space_id
             WHERE m.user_id=? AND s.IsDeleted=0 AND m.IsDeleted=0 AND (s.delete_due IS NULL OR s.delete_due>?) ORDER BY s.rowid`)
-              .all(userId, Date.now()),
+              .all(userId, now),
           };
         }
       } else if (route === 'sharing') {
@@ -152,14 +152,15 @@ export async function spaceRoute(
               field,
             );
           }
-          result = changeSharing(db, config, spaceId, userId, parsed.data, Date.now());
-        } else result = readSharing(db, config, spaceId!, userId, Date.now());
+          result = changeSharing(db, config, spaceId, userId, parsed.data, now);
+        } else result = readSharing(db, config, spaceId!, userId, now);
       } else {
         const ctx = authorizeSpace(
           db,
           userId,
           spaceId!,
           route === 'requests' ? 'receipt' : write ? 'write' : 'read',
+          now,
         );
         if (route === 'history') {
           const period = request.nextUrl.searchParams.get('period') ?? '';
@@ -182,7 +183,7 @@ export async function spaceRoute(
               request.nextUrl.searchParams.get('requestId') ?? undefined,
               request.nextUrl.searchParams.get('period') ?? undefined,
             );
-        } else if (write) result = applyCommand(db, ctx, parseCommand(input), config.key);
+        } else if (write) result = applyCommand(db, ctx, parseCommand(input), config.key, now);
         else {
           const period = request.nextUrl.searchParams.get('period') ?? undefined;
           if (period) validPeriod(period);

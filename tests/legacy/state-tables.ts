@@ -39,7 +39,10 @@ export function persist(db:DatabaseSync,s:State,fault?:Fault){
     for(const e of m.events){
       const {amount,purchaseAmount,corrects,replacedBy,deltas,allocations,reconciliation,totalObservation,...metadata}=e;
       upsert('events',['period','id'],{period,id:e.id,line_id:e.lineId??null,amount,purchase_amount:purchaseAmount??null,corrects:corrects??null,replaced_by:replacedBy??null,payload:json(metadata)});
+      const deltaKeys=Object.keys(deltas);
       for(const [source,delta] of Object.entries(deltas))upsert('effects',['period','event_id','source'],{period,event_id:e.id,source,delta});
+      if(deltaKeys.length)db.prepare(`DELETE FROM effects WHERE period=? AND event_id=? AND source NOT IN (${deltaKeys.map(()=>'?').join(',')})`).run(period,e.id,...deltaKeys);
+      else db.prepare('DELETE FROM effects WHERE period=? AND event_id=?').run(period,e.id);
       if(reconciliation)upsert('observations',['period','event_id'],{period,event_id:e.id,source:reconciliation.source,observed:reconciliation.observed,calculated:reconciliation.calculated,purchases:null});
       if(totalObservation)upsert('observations',['period','event_id'],{period,event_id:e.id,source:null,observed:totalObservation.observed,calculated:totalObservation.realizedBefore,purchases:totalObservation.purchasesBefore});
     }

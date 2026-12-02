@@ -33,11 +33,34 @@ export function monthSummary(s: State, m: Month) {
     expenseGroups.set(key, group);
   }
   const expenses = subtotal([...expenseGroups.values()].flatMap((rows) => rows.map(({ amount }) => amount)));
+  const checkingRows = [...expenseGroups.entries()].flatMap(([source, rows]) =>
+    source.startsWith('a:') ? rows.map(({ amount }) => amount) : [],
+  );
+  const reserveRows = [...expenseGroups.entries()].flatMap(([source, rows]) =>
+    source.startsWith('r:') ? rows.map(({ amount }) => amount) : [],
+  );
+  const unassignedRows = expenseGroups.get('')?.map(({ amount }) => amount) ?? [];
+  const checkingExpenses = subtotal(checkingRows);
+  const reserveExpenses = subtotal(reserveRows);
   const forecast = knownBankAvailability(s, m, false);
   const savingCommitments = m.lines
     .filter((l) => l.kind === 'saving' || l.kind === 'investment')
     .map((line) => ({ line, amount: pending(m, line) }))
     .filter(({ amount }) => amount !== 0);
   const savings = subtotal(savingCommitments.map(({ amount }) => amount));
-  return { monthAccounts, balancesKnown, currentTotal, expenseGroups, expenses, forecast, savingCommitments, savings };
+  return {
+    monthAccounts,
+    balancesKnown,
+    currentTotal,
+    expenseGroups,
+    expenses,
+    checkingExpenses,
+    reserveExpenses,
+    hasCheckingExpenses: checkingRows.length > 0,
+    hasReserveExpenses: reserveRows.length > 0,
+    hasUnassignedExpenses: unassignedRows.length > 0,
+    forecast,
+    savingCommitments,
+    savings,
+  };
 }

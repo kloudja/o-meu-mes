@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { SpaceContext } from '../../spaces/access';
 import { canonical, type Action } from '../domain/actions';
-import type { State } from '../domain/model';
+import { aid, rid, type State } from '../domain/model';
 import { activeEvents } from '../domain/projections';
 import { DomainError } from '../domain/validation';
 
@@ -23,6 +23,8 @@ export function dependencies(action: Action, period: string, state: State): stri
     ...catalog('category', line.categoryId),
     ...catalog('reserve', line.reserveId),
   ];
+  const initialSources = (entry?: { initials?: Record<string, number> }) =>
+    Object.keys(entry?.initials ?? {}).flatMap((s) => [...origin(s), sourceKey(period, s)]);
   const m = state.months[period];
   switch (action.type) {
     case 'month':
@@ -36,15 +38,19 @@ export function dependencies(action: Action, period: string, state: State): stri
         manualKey(period, action.lineId),
         ...origin(action.source),
         ...secondOrigin(action),
+        ...initialSources(action),
         ...(line ? lineCatalog(line) : []),
         ...(action.total || action.remaining || action.complete ? [executionKey(period, action.lineId)] : []),
         ...(action.includedInTotal ? [eventKey(period, action.includedInTotal)] : []),
       ];
     }
-    case 'save':
+    case 'save': {
+      const reserve = state.reserves.find((r) => r.id === action.reserveId);
       return [
         ...origin(action.source),
         ...catalog('reserve', action.reserveId),
+        ...catalog('account', reserve?.accountId),
+        ...initialSources(action),
         ...(action.lineId
           ? [
               lineKey(period, action.lineId),
@@ -52,26 +58,51 @@ export function dependencies(action: Action, period: string, state: State): stri
             ]
           : []),
       ];
-    case 'associateSaving':
-      return [lineKey(period, action.lineId), eventKey(period, action.eventId)];
+    }
+    case 'associateSaving': {
+      const goal = m?.lines.find((l) => l.id === action.lineId);
+      return [
+        lineKey(period, action.lineId),
+        executionKey(period, action.lineId),
+        eventKey(period, action.eventId),
+        ...catalog('reserve', goal?.reserveId),
+      ];
+    }
     case 'transfer':
-      return [...origin(action.source), ...origin(action.destination)];
+      return [...origin(action.source), ...origin(action.destination), ...initialSources(action)];
     case 'initial':
     case 'reconcile':
       return [...origin(action.source), sourceKey(period, action.source)];
-    case 'line':
+    case 'line': {
+      const priorLine = action.target === 'base' ? undefined : m?.lines.find((l) => l.id === action.line.id);
+      const touchedReserves = [action.line.reserveId, priorLine?.reserveId].filter(
+        (id): id is string => !!id,
+      );
       return [
         ...lineCatalog(action.line),
+        ...(action.reserveFundingAccountId ? catalog('account', action.reserveFundingAccountId) : []),
         ...(action.execution ? origin(action.execution.source) : []),
         ...secondOrigin(action.execution),
+        ...initialSources(action.execution),
         ...(action.target === 'base'
           ? [key('base', action.line.id)]
-          : [lineKey(period, action.line.id), executionKey(period, action.line.id)]),
+          : [
+              lineKey(period, action.line.id),
+              executionKey(period, action.line.id),
+              ...touchedReserves.flatMap((id) => [reserveKey(period, id), sourceKey(period, rid(id))]),
+            ]),
       ];
-    case 'removeLine':
+    }
+    case 'removeLine': {
+      const priorLine = action.target === 'base' ? undefined : m?.lines.find((l) => l.id === action.id);
       return action.target === 'base'
         ? [key('base', action.id)]
-        : [lineKey(period, action.id), executionKey(period, action.id)];
+        : [
+            lineKey(period, action.id),
+            executionKey(period, action.id),
+            ...(priorLine?.reserveId ? [reserveKey(period, priorLine.reserveId)] : []),
+          ];
+    }
     case 'correct':
     case 'void': {
       const event = m?.events.find((e) => e.id === action.id);
@@ -96,8 +127,28 @@ export function dependencies(action: Action, period: string, state: State): stri
       return catalog('account', action.id);
     case 'category':
       return catalog('category', action.category.id);
-    case 'reserve':
-      return [...catalog('reserve', action.reserve.id), ...lineCatalog(action.reserve)];
+    case 'reserve': {
+      const old = state.reserves.find((r) => r.id === action.reserve.id);
+      const changedBank = !!old && old.accountId !== action.reserve.accountId;
+      return [
+        ...catalog('reserve', action.reserve.id),
+        ...lineCatalog(action.reserve),
+        ...initialSources(action),
+        ...(changedBank
+          ? [
+              ...catalog('account', old.accountId),
+              ...(Object.keys(state.months).length ? Object.keys(state.months) : [period]).flatMap((p) => [
+                sourceKey(p, aid(old.accountId)),
+                sourceKey(p, aid(action.reserve.accountId)),
+                reserveKey(p, action.reserve.id),
+                key(p, 'plan'),
+              ]),
+            ]
+          : []),
+      ];
+    }
+    case 'deleteReserve':
+      return catalog('reserve', action.id);
     case 'recurring':
       return [...catalog('recurring', action.definition.id), ...lineCatalog(action.definition)];
   }
@@ -128,17 +179,21 @@ function resources(state: State, period: string) {
   values.set(key('catalog'), [state.accounts, state.categories, state.reserves]);
   const month = state.months[period];
   if (!month) return values;
-  values.set(key(period, 'plan'), [month.lines, month.occurrences]);
-  for (const line of month.lines) values.set(lineKey(period, line.id), line);
-  for (const item of month.occurrences) {
-    values.set(key(period, 'occurrence', item.id), item);
-    if (item.lineId) values.set(key(period, 'occurrence-link', item.lineId), item.id);
-  }
   const add = (id: string, value: unknown) => {
     const prior = values.get(id) as unknown[] | undefined;
     if (prior) prior.push(value);
     else values.set(id, [value]);
   };
+  values.set(key(period, 'plan'), [month.lines, month.occurrences]);
+  for (const line of month.lines) {
+    values.set(lineKey(period, line.id), line);
+    if (line.reserveId)
+      add(reserveKey(period, line.reserveId), ['line', line.id, line.plan, line.reserveId, line.dueDate]);
+  }
+  for (const item of month.occurrences) {
+    values.set(key(period, 'occurrence', item.id), item);
+    if (item.lineId) values.set(key(period, 'occurrence-link', item.lineId), item.id);
+  }
   for (const [source, initial] of Object.entries(month.initials))
     if (initial !== null) add(sourceKey(period, source), initial);
   for (const entry of activeEvents(month)) {

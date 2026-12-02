@@ -23,8 +23,9 @@ export function authorizeSpace(
   userId: string,
   spaceId: string,
   capability: SpaceCapability,
+  now = Date.now(),
 ): SpaceContext {
-  if (spaceRole(db, userId, spaceId) === 'reader' && capability !== 'read')
+  if (spaceRole(db, userId, spaceId, now) === 'reader' && capability !== 'read')
     throw new IdentityError('Neste espaço, a tua permissão é de leitura.', 403, undefined, 'READ_ONLY');
   if (
     capability !== 'read' &&

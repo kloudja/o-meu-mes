@@ -32,14 +32,16 @@ export function reserveFunding(state:State,month:Month){
 
 /** Amount still needed in each principal account, using confirmed execution only. */
 export function accountFunding(state:State,month:Month){
-  const accounts=state.accounts.filter(a=>!a.restricted).map(account=>{
+  const principalAccounts=state.accounts.filter(a=>!a.restricted);
+  const accounts=principalAccounts.flatMap(account=>{
     const source=aid(account.id);
     const expenses=knownSum(month.lines.filter(l=>l.kind==='expense'&&plannedSource(l)===source).map(l=>pending(month,l)));
     const savings=knownSum(month.lines.filter(l=>(l.kind==='saving'||l.kind==='investment')&&plannedSource(l)===source).map(l=>pending(month,l)));
     const required=obligations(month,source),current=balance(month,source);
+    if(account.archived&&required===0)return [];
     const transfer=current===null||required===null?null:Math.max(0,sum([required,-current]));
     const surplus=current===null||required===null?null:Math.max(0,sum([current,-required]));
-    return {account,expenses,savings,required,current,transfer,surplus};
+    return [{account,expenses,savings,required,current,transfer,surplus}];
   });
   const unassigned=month.lines.filter(l=>l.kind!=='income'&&!state.accounts.some(a=>a.id===l.accountId)&&pending(month,l)!==0);
   const reserves=reserveFunding(state,month);
@@ -55,11 +57,11 @@ export function accountFunding(state:State,month:Month){
   const paidOutsidePlan=new Map<string,ReimbursementRoute>();
   const routeKey=(from:string,to:string)=>JSON.stringify([from,to]);
   for(const event of events){
-    const from=Object.keys(event.deltas).find(key=>event.deltas[key]<0);
-    if(!from?.startsWith('a:'))continue;
+    const from=Object.keys(event.deltas).find(key=>key.startsWith('a:')&&event.deltas[key]<0);
+    if(!from)continue;
     if(event.type==='transfer'){
-      const to=Object.keys(event.deltas).find(key=>event.deltas[key]>0);
-      if(to?.startsWith('a:')){
+      const to=Object.keys(event.deltas).find(key=>key.startsWith('a:')&&event.deltas[key]>0);
+      if(to){
         const key=routeKey(from,to);
         const route=paidOutsidePlan.get(key);
         if(route)offsetPayments(route,-event.deltas[from]);
@@ -68,7 +70,8 @@ export function accountFunding(state:State,month:Month){
       const line=event.line??month.lines.find(l=>l.id===event.lineId);
       if(line?.kind!=='expense'||line.reserveId||!line.accountId||aid(line.accountId)===from)continue;
       const planned=aid(line.accountId);
-      let amount=sum([event.amount,-(reductions.get(event.id)??0)]);
+      let amount=sum([-event.deltas[from],-(reductions.get(event.id)??0)]);
+      if(amount<=0)continue;
       const opposite=paidOutsidePlan.get(routeKey(from,planned));
       if(opposite)amount-=offsetPayments(opposite,amount);
       const key=routeKey(planned,from);
@@ -81,9 +84,9 @@ export function accountFunding(state:State,month:Month){
     }
   }
   const reimbursements=[...paidOutsidePlan.values()].flatMap(route=>{
-    const source=accounts.find(row=>aid(row.account.id)===route.source);
-    const destination=accounts.find(row=>aid(row.account.id)===route.destination);
-    return source&&destination&&route.amount>0?[{source:source.account,destination:destination.account,amount:route.amount,suggested:0,reasons:route.reasons.filter(reason=>reason.amount>0)}]:[];
+    const source=principalAccounts.find(account=>aid(account.id)===route.source);
+    const destination=principalAccounts.find(account=>aid(account.id)===route.destination);
+    return source&&destination&&route.amount>0?[{source,destination,amount:route.amount,suggested:0,reasons:route.reasons.filter(reason=>reason.amount>0)}]:[];
   });
   const addSuggestion=(donor:typeof donors[number],row:typeof remaining[number],amount:number)=>{
     const route=suggestions.find(r=>r.source===donor.account&&r.destination===row.account);

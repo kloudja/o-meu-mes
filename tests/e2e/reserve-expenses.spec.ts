@@ -120,7 +120,9 @@ for (const { width, paid, remaining } of [
       await dialog.getByLabel('Montante (€)', { exact: true }).fill('10');
       await dialog.getByRole('button', { name: 'Confirmar', exact: true }).click();
       await expect(dialog).toHaveCount(0);
-      await expectBalances('960,00', '960,00', '10,00', '50,00', '30,00', '10,00');
+      // Com 20,00 € ainda por pagar da despesa na poupança e apenas 10,00 € disponíveis após a transferência,
+      // OMM-001 cria um reforço automático planeado de 10,00 € no ActivoBank, mantendo o Saldo previsto em 950,00 €.
+      await expectBalances('960,00', '950,00', '10,00', '50,00', '30,00', '10,00');
 
       await goToScreen(page, 'Poupanças');
       await savingCard.getByText('Histórico da poupança', { exact: true }).click();

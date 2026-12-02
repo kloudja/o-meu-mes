@@ -58,10 +58,19 @@ export function MonthOverview({
     currentTotal,
     expenseGroups,
     expenses,
+    checkingExpenses,
+    reserveExpenses,
+    hasReserveExpenses,
+    hasUnassignedExpenses,
     forecast,
     savingCommitments,
     savings,
   } = monthSummary(s, m);
+  const expenseCaption = hasReserveExpenses
+    ? `Contas à ordem: ${money(checkingExpenses.amount)} · Poupanças: ${money(reserveExpenses.amount)}${hasUnassignedExpenses ? ' · Sem origem' : ''}`
+    : hasUnassignedExpenses
+      ? 'Inclui despesas sem origem indicada'
+      : 'A sair das contas à ordem';
   const upcomingReminders = advanceReminders(s.recurring, m.period, calendarDate());
   return (
     <>
@@ -81,7 +90,7 @@ export function MonthOverview({
             {
               label: 'Despesas por pagar',
               ...expenses,
-              caption: 'Inclui despesas a pagar por poupanças',
+              caption: expenseCaption,
               cause: 'Há despesas com valor por indicar.',
               key: 'expenses',
               destination: 'Abrir despesas por pagar no plano',
@@ -227,19 +236,27 @@ export function MonthOverview({
                   ) : expenseGroups.size === 0 ? (
                     <p>Sem despesas por pagar.</p>
                   ) : (
-                    Array.from(expenseGroups, ([source, rows]) => (
-                      <div key={source}>
-                        <h3>{source ? sourceName(source) : 'Origem por apurar'}</h3>
-                        <dl>
-                          {rows.map(({ line, amount }) => (
-                            <div key={line.id}>
-                              <dt>{line.name}</dt>
-                              <dd>{amount === null ? 'Valor por apurar' : money(amount)}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                      </div>
-                    ))
+                    <>
+                      {hasReserveExpenses && (
+                        <p>
+                          Contas à ordem: {money(checkingExpenses.amount)} · Poupanças:{' '}
+                          {money(reserveExpenses.amount)}
+                        </p>
+                      )}
+                      {Array.from(expenseGroups, ([source, rows]) => (
+                        <div key={source}>
+                          <h3>{source ? sourceName(source) : 'Origem por apurar'}</h3>
+                          <dl>
+                            {rows.map(({ line, amount }) => (
+                              <div key={line.id}>
+                                <dt>{line.name}</dt>
+                                <dd>{amount === null ? 'Valor por apurar' : money(amount)}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </div>
+                      ))}
+                    </>
                   )}
                 </div>
               )}

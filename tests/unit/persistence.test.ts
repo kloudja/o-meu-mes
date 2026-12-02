@@ -15,7 +15,12 @@ let sequence=0;
 function path(){return join(mkdtempSync(join(tmpdir(),'omeumes-test-')),'test.sqlite');}
 function fixture(state=examples()){
   const p=path();migrate(p);const db=connect(p);
-  db.exec('BEGIN IMMEDIATE');persist(db,state);db.exec('COMMIT');db.close();
+  db.exec('BEGIN IMMEDIATE');
+  for(const row of db.prepare('SELECT period FROM months').all()){
+    const existing=String(row.period);
+    if(!Object.hasOwn(state.months,existing)){db.prepare('DELETE FROM initials WHERE period=?').run(existing);db.prepare('DELETE FROM months WHERE period=?').run(existing);}
+  }
+  persist(db,state);db.exec('COMMIT');db.close();
   return new Repository(p);
 }
 function command(r:Repository,action:Action,key=`test-${++sequence}`,period=P,revision=r.read(period).revision):Command{return {period,requestId:key,revision,action};}
@@ -297,9 +302,13 @@ describe('Comandos duráveis — expectativas independentes',()=>{
     const r=fixture();let s=r.read(P).state;act(r,{type:'line',target:'base',line:{...s.base[0],plan:null}});act(r,{type:'recurring',definition:{...s.recurring[0],name:'Nome revisto',amount:null}});act(r,{type:'occurrence',id:'google:2026-11',mode:'add'});act(r,{type:'removeLine',id:'occ:google:2026-11'});s=new Repository(r.path).read(P).state;
     expect(s.base[0].plan).toBeNull();expect(s.recurring[0].amount).toBeNull();expect(month(s).occurrences[0].state).toBe('open');expect(month(s).removedLines?.at(-1)?.name).toBe('Google One');expect(month(s).events).toEqual([]);
   });
-  it('preparar reserva exige conta principal e não cria inicial ou compromisso',()=>{
+  it('preparar reserva exige conta principal, migra banco e não cria inicial ou compromisso',()=>{
     const p=path();writeTestCatalog(dirname(p));migrate(p);const r=new Repository(p),period=r.read().state.selected;act(r,{type:'reserve',reserve:{id:'chosen',name:'Finalidade escolhida',accountId:'moey-r'}},undefined,period);const s=r.read().state;expect(s.reserves).toHaveLength(1);expect(s.months[period].initials['r:chosen']).toBeNull();expect(s.months[period].lines).toEqual([]);
-    expect(()=>act(r,{type:'reserve',reserve:{id:'chosen',name:'Outra',accountId:'act-r'}},undefined,period)).toThrow('não pode ser alterada');
+    act(r,{type:'reserve',reserve:{id:'chosen',name:'Finalidade migrada',accountId:'act-r'}},undefined,period);
+    expect(r.read().state.reserves[0]).toEqual({id:'chosen',name:'Finalidade migrada',accountId:'act-r'});
+    expect(()=>act(r,{type:'account',account:{...s.accounts.find(a=>a.id==='san')!,restricted:true}},undefined,period)).toThrow('reclassificar');
+    act(r,{type:'account',account:{...s.accounts.find(a=>a.id==='bank')!,archived:true}},undefined,period);
+    expect(()=>act(r,{type:'reserve',reserve:{id:'chosen',name:'Arquivada',accountId:'bank'}},undefined,period)).toThrow('conta principal válida');
   });
   it.each([pay(1.5),pay(Number.MAX_SAFE_INTEGER+1),pay(-1),pay(1,'food','a:invalid'),{...pay(),date:'2026-11-31'}] as Action[])('comando inválido não deixa efeitos: %j',a=>{unchanged(fixture(),a);});
   it('cêntimos no limite seguro sobrevivem SQLite↔JS sem arredondamento',()=>{

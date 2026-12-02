@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { SpaceContext } from '../../spaces/access';
 import { requireWrite } from '../../spaces/access';
-import { canonical } from '../domain/actions';
+import { canonical, legacyCanonical } from '../domain/actions';
 import { transact } from '../domain/engine';
 import { pending } from '../domain/projections';
 import { DomainError, validDate } from '../domain/validation';
@@ -40,6 +40,7 @@ export function applyCommand(
   ctx: SpaceContext,
   c: Command,
   duplicateKey?: Buffer,
+  now = Date.now(),
 ): Confirmed {
   requireWrite(ctx);
   const target = c.action.type === 'month' ? c.action.period : c.period;
@@ -48,11 +49,13 @@ export function applyCommand(
     new DomainError('IDEMPOTENCY', 'Esta referência já foi utilizada. Reveja a operação.');
   if (existing?.status === 'closed' || (existing && existing.period !== c.period)) throw sameKey();
   const version = existing?.status === 'confirmed' ? Number(existing.version) : 2;
-  const fingerprint = createHash('sha256')
-    .update(canonical({ period: c.period, action: c.action, duplicateConfirmation: c.duplicateConfirmation }))
-    .digest('hex');
+  const envelope = { period: c.period, action: c.action, duplicateConfirmation: c.duplicateConfirmation };
+  const fingerprint = createHash('sha256').update(canonical(envelope)).digest('hex');
   if (existing?.status === 'confirmed') {
-    if (existing.fingerprint !== fingerprint || ![1, 2].includes(version)) throw sameKey();
+    const matches =
+      existing.fingerprint === fingerprint ||
+      existing.fingerprint === createHash('sha256').update(legacyCanonical(envelope)).digest('hex');
+    if (!matches || ![1, 2].includes(version)) throw sameKey();
     return {
       ...readMonth(db, ctx, target),
       replay: true,
@@ -66,9 +69,13 @@ export function applyCommand(
     .all(ctx.spaceId, c.requestId, ctx.userId);
   if (historical.length) {
     const scope = c.action.type === 'month' ? 'open' : c.period;
+    const currentCanonical = canonical(c.action);
+    const oldCanonical = legacyCanonical(c.action);
     if (
       c.duplicateConfirmation ||
-      !historical.some((r) => r.scope === scope && r.canonical === canonical(c.action))
+      !historical.some(
+        (r) => r.scope === scope && (r.canonical === currentCanonical || r.canonical === oldCanonical),
+      )
     )
       throw sameKey();
     if (existing?.status === 'pending')
@@ -81,7 +88,17 @@ export function applyCommand(
       );
     return { ...readMonth(db, ctx, target), replay: true };
   }
-  const state = load(db, ctx, target);
+  const existingReserveAccount =
+    c.action.type === 'reserve'
+      ? db
+          .prepare('SELECT account_id FROM reserves WHERE space_id=? AND id=? AND IsDeleted=0')
+          .get(ctx.spaceId, c.action.reserve.id)?.account_id
+      : undefined;
+  const loadAll =
+    typeof existingReserveAccount === 'string' &&
+    c.action.type === 'reserve' &&
+    existingReserveAccount !== c.action.reserve.accountId;
+  const state = load(db, ctx, target, false, loadAll);
   const month = state.months[target];
   const meta = db.prepare('SELECT revision,mu3_start FROM meta WHERE space_id=?').get(ctx.spaceId)!;
   const current = Number(meta.revision);
@@ -109,7 +126,10 @@ export function applyCommand(
         );
     }
     // Receipts are user-scoped. Event identifiers are shared by the space.
-    const collisions = month?.events.some((e) => e.id === c.requestId || e.id.startsWith(c.requestId + ':'));
+    const collisions =
+      month?.events.some((e) => e.id === c.requestId || e.id.startsWith(c.requestId + ':')) ||
+      month?.lines.some((l) => l.expenseModeRevision === c.requestId) ||
+      month?.removedLines?.some((l) => l.expenseModeRevision === c.requestId);
     const group = collisions ? 'mu3-event:' + randomUUID() : c.requestId;
     let next: ReturnType<typeof transact>;
     try {
@@ -119,14 +139,20 @@ export function applyCommand(
         throw new DomainError('CONFLICT', error.message);
       throw error;
     }
-    assertDistinct(db, ctx, state, c, duplicateKey);
+    assertDistinct(db, ctx, state, c, duplicateKey, now);
     if (c.action.type === 'deleteAccount') {
       retire(db, ctx, 'initials', 'source', 'a:' + c.action.id);
       retire(db, ctx, 'origins', 'id', 'a:' + c.action.id);
       retire(db, ctx, 'accounts', 'id', c.action.id);
     }
+    if (c.action.type === 'deleteReserve') {
+      retire(db, ctx, 'initials', 'source', 'r:' + c.action.id);
+      retire(db, ctx, 'origins', 'id', 'r:' + c.action.id);
+      retire(db, ctx, 'reserves', 'id', c.action.id);
+    }
     persist(db, ctx, next);
-    updateVersions(db, ctx, target, state, next, current + 1);
+    const periodsToUpdate = loadAll && Object.keys(next.months).length ? Object.keys(next.months) : [target];
+    for (const p of periodsToUpdate) updateVersions(db, ctx, p, state, next, current + 1);
     db.prepare('UPDATE meta SET revision=revision+1 WHERE space_id=?').run(ctx.spaceId);
     if (next.months[target]?.events.some((event) => event.id === group || event.groupId === group))
       resultId = group;

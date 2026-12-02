@@ -27,7 +27,7 @@ export function spaceExport(db: DatabaseSync, space: string, user: string, input
       .run(digest(data.data.token), space, user, now).changes
   )
     throw new IdentityError('Autorização de exportação expirada ou utilizada.', 403);
-  const ctx = authorizeSpace(db, user, space, 'read');
+  const ctx = authorizeSpace(db, user, space, 'read', now);
   const periods = db
     .prepare('SELECT period FROM months WHERE space_id=? AND IsDeleted=0 ORDER BY period')
     .all(space)

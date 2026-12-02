@@ -1,4 +1,4 @@
-import { aid, rid, type State, type Month, type Line, type Event } from './model';
+import { aid, rid, type State, type Month, type Line, type Event, type ReserveReferences } from './model';
 import { sum, knownSum, fail } from './validation';
 
 export const reversedIds=(m:Month)=>new Set(m.events.flatMap(e=>e.reverses?[e.reverses]:[]));
@@ -90,12 +90,12 @@ export function sourceTotals(s:State,m:Month,source?:string){
     outgoing:sum(activeEvents(m).map(e=>Math.max(0,-(e.deltas[source??'']??0))))};
 }
 export function summary(s:State,m:Month) {
-  const keys=s.accounts.filter(a=>!a.restricted).map(a=>aid(a.id));
+  const keys=s.accounts.filter(a=>!a.restricted&&(!a.archived||obligations(m,aid(a.id))!==0)).map(a=>aid(a.id));
   const available=sum(keys.map(k=>balance(m,k)??0));
   const expenses=knownSum(m.lines.filter(l=>l.kind==='expense').map(l=>pending(m,l)));
   const savings=knownSum(m.lines.filter(l=>l.kind==='saving'||l.kind==='investment').map(l=>pending(m,l)));
   const committed=knownSum(keys.map(k=>obligations(m,k)));
-  const unassigned=m.lines.some(l=>l.kind!=='income'&&!l.reserveId&&!s.accounts.some(a=>a.id===l.accountId));
+  const unassigned=m.lines.some(l=>l.kind!=='income'&&!l.reserveId&&!s.accounts.some(a=>a.id===l.accountId)&&pending(m,l)!==0);
   return {available,expenses,savings,free:committed==null||unassigned?null:sum([available,-committed]),incomplete:keys.some(k=>balance(m,k)==null)||expenses==null||savings==null||unassigned,leftover:budgetRemainder(m)};
 }
 export const totalUnallocated=(m:Month,e:Event)=>sum([e.amount,...activeEvents(m).map(x=>-(x.allocations?.[e.id]??0))]);
@@ -116,4 +116,109 @@ export function accumulatedTotal(m:Month,lineId:string,observed:number,source?:s
     if(remaining)fail('TOTAL_SOURCE','Esta origem não financiou ajuste suficiente para a redução. Escolha a origem do ajuste ou corrija os registos no detalhe.');
   }
   return {observation:{observed,realizedBefore,purchasesBefore},adjustment,allocations};
+}
+export const autoSavingLineId=(expenseId:string,reserveId?:string)=>
+  reserveId?`auto-save:${expenseId}:${reserveId}`:`auto-save:${expenseId}`;
+export interface ExpenseReserveAllocation {
+  expenseId:string;
+  expenseName:string;
+  expensePending:number;
+  availableBefore:number;
+  covered:number;
+  extraNeeded:number;
+}
+export function reserveExpenseFinancing(s:State,m:Month,reserveId:string){
+  const current=balance(m,rid(reserveId));
+  const expenses=m.lines
+    .map((line,index)=>({line,index,pendingAmount:pending(m,line)}))
+    .filter((item):item is {line:Line;index:number;pendingAmount:number}=>
+      item.line.kind==='expense'&&item.line.reserveId===reserveId&&item.pendingAmount!==null&&item.pendingAmount>0);
+  expenses.sort((a,b)=>{
+    if(a.line.dueDate&&b.line.dueDate)return a.line.dueDate<b.line.dueDate?-1:a.line.dueDate>b.line.dueDate?1:a.index-b.index;
+    if(a.line.dueDate||b.line.dueDate)return a.line.dueDate?-1:1;
+    return a.index-b.index;
+  });
+  const manualPending=sum(
+    m.lines
+      .filter(l=>l.kind==='saving'&&l.reserveId===reserveId&&!l.sourceExpenseId)
+      .map(l=>pending(m,l)??0),
+  );
+  if(current===null){
+    return {known:false as const,current:null,manualPending,totalExpenses:sum(expenses.map(e=>e.pendingAmount)),totalCovered:0,totalExtra:0,items:[] as ExpenseReserveAllocation[],byExpense:new Map<string,ExpenseReserveAllocation>()};
+  }
+  let pool=Math.max(0,sum([current,manualPending]));
+  const items:ExpenseReserveAllocation[]=[];
+  const byExpense=new Map<string,ExpenseReserveAllocation>();
+  for(const {line,pendingAmount} of expenses){
+    const availableBefore=pool;
+    const covered=Math.min(pendingAmount,pool);
+    const extraNeeded=sum([pendingAmount,-covered]);
+    pool=sum([pool,-covered]);
+    const item={expenseId:line.id,expenseName:line.name,expensePending:pendingAmount,availableBefore,covered,extraNeeded};
+    items.push(item);
+    byExpense.set(line.id,item);
+  }
+  return {
+    known:true as const,
+    current,
+    manualPending,
+    totalExpenses:sum(items.map(i=>i.expensePending)),
+    totalCovered:sum(items.map(i=>i.covered)),
+    totalExtra:sum(items.map(i=>i.extraNeeded)),
+    items,
+    byExpense,
+  };
+}
+export function previewExpenseReserveFinancing(
+  s:State,
+  m:Month,
+  draft:{id:string;name:string;plan:number|null;reserveId:string;dueDate?:string},
+){
+  const existing=m.lines.find(l=>l.id===draft.id);
+  const simulatedLine:Line={
+    id:draft.id,
+    name:draft.name||'Despesa',
+    kind:'expense',
+    plan:draft.plan,
+    accountId:existing?.accountId??s.reserves.find(r=>r.id===draft.reserveId)?.accountId??'',
+    categoryId:existing?.categoryId??'',
+    reserveId:draft.reserveId,
+    variable:existing?.variable,
+    dueDate:draft.dueDate,
+    expenseModeRevision:existing?.expenseModeRevision,
+  };
+  const simulatedMonth:Month={
+    ...m,
+    lines:existing
+      ?m.lines.map(l=>l.id===draft.id?simulatedLine:l)
+      :[...m.lines,simulatedLine],
+  };
+  const report=reserveExpenseFinancing(s,simulatedMonth,draft.reserveId);
+  return {report,allocation:report.byExpense.get(draft.id)};
+}
+export function reserveReferences(s:State,id:string):ReserveReferences {
+  if(s.reserveStats?.[id])return s.reserveStats[id];
+  const source=rid(id);
+  const months=new Set<string>();
+  let lines=0,events=0,occurrences=0,snapshots=0,initials=0;
+  const baseLines=s.base.filter(l=>l.reserveId===id).length;
+  const recurring=s.recurring.filter(r=>r.reserveId===id).length;
+  for(const m of Object.values(s.months)){
+    let touched=false;
+    if(m.initials[source]!=null){initials++;touched=true;}
+    const mLines=m.lines.filter(l=>l.reserveId===id).length+(m.removedLines?.filter(l=>l.reserveId===id).length??0);
+    if(mLines){lines+=mLines;touched=true;}
+    const mOcc=m.occurrences.filter(o=>o.reserveId===id).length;
+    if(mOcc){occurrences+=mOcc;touched=true;}
+    const mSnap=m.snapshot&&m.snapshot.lines.some(l=>l.reserveId===id)?1:0;
+    if(mSnap){snapshots++;touched=true;}
+    const mEvents=m.events.filter(e=>Object.hasOwn(e.deltas,source)||e.saving?.reserveId===id||e.line?.reserveId===id||e.reconciliation?.source===source).length;
+    if(mEvents){events+=mEvents;touched=true;}
+    if(touched)months.add(m.period);
+  }
+  return {months:[...months].sort(),lines,events,occurrences,snapshots,initials,baseLines,recurring};
+}
+export function canDeleteReserve(s:State,id:string){
+  const refs=reserveReferences(s,id);
+  return !refs.lines&&!refs.events&&!refs.occurrences&&!refs.snapshots&&!refs.initials&&!refs.baseLines&&!refs.recurring;
 }

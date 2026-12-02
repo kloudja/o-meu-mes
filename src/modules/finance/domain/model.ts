@@ -2,7 +2,8 @@ export type Kind = 'expense' | 'income' | 'saving' | 'investment';
 export interface Account { id:string; name:string; color:string; restricted:boolean; archived?:boolean }
 export interface Category { id:string; name:string; archived?:boolean }
 export interface Reserve { id:string; name:string; accountId:string }
-export interface Line { id:string; name:string; kind:Kind; plan:number|null; accountId:string; categoryId:string; reserveId?:string; variable?:boolean; dueDate?:string; expenseModeRevision?:string }
+export interface Line { id:string; name:string; kind:Kind; plan:number|null; accountId:string; categoryId:string; reserveId?:string; variable?:boolean; dueDate?:string; expenseModeRevision?:string; sourceExpenseId?:string }
+export interface ReserveReferences { months:string[]; lines:number; events:number; occurrences:number; snapshots:number; initials:number; baseLines:number; recurring:number }
 export interface Catalog { accounts:Account[]; categories:Category[]; reserves:Reserve[] }
 export interface Event {
   id:string; lineId?:string; amount:number; date:string; note:string; description?:string;
@@ -26,6 +27,6 @@ export interface ExcelImport {
   cells:Record<string, {value:string|null; type:string; formula?:string; note?:string}>;
 }
 export interface Month { period:string; lines:Line[]; removedLines?:Line[]; initials:Record<string,number|null>; events:Event[]; occurrences:Occurrence[]; excelImport?:ExcelImport; snapshot?:{date:string; lines:Line[]; catalog:Catalog; reminderDates?:Record<string,string>} }
-export interface State extends Catalog { usedAccounts?:string[]; previousBalances?:{period:string;balances:Record<string,number|null>}; base:Line[]; recurring:Recurring[]; months:Record<string,Month>; selected:string; requests:Record<string,string> }
+export interface State extends Catalog { usedAccounts?:string[]; reserveStats?:Record<string,ReserveReferences>; previousBalances?:{period:string;balances:Record<string,number|null>}; base:Line[]; recurring:Recurring[]; months:Record<string,Month>; selected:string; requests:Record<string,string> }
 export const aid = (id:string) => `a:${id}`;
 export const rid = (id:string) => `r:${id}`;

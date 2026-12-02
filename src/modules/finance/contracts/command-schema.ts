@@ -22,6 +22,8 @@ const line = z.strictObject({
   reserveId: text.exactOptional(),
   variable: flag.exactOptional(),
   dueDate: text.exactOptional(),
+  expenseModeRevision: text.exactOptional(),
+  sourceExpenseId: text.exactOptional(),
 });
 const execution = z.strictObject({
   ...entry,
@@ -71,7 +73,13 @@ const actionSchema = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('month'), period: text }),
   z.strictObject({ type: z.literal('snapshot'), date: text }),
   z.strictObject({ type: z.literal('initial'), source: text, amount: cents }),
-  z.strictObject({ type: z.literal('line'), line, target, execution: execution.exactOptional() }),
+  z.strictObject({
+    type: z.literal('line'),
+    line,
+    target,
+    reserveFundingAccountId: text.exactOptional(),
+    execution: execution.exactOptional(),
+  }),
   z.strictObject({ type: z.literal('removeLine'), id: text, target }),
   z.strictObject({ type: z.literal('void'), id: text }),
   z.strictObject({ type: z.literal('occurrence'), id: text, mode: text, lineId: text.exactOptional() }),
@@ -95,7 +103,9 @@ const actionSchema = z.discriminatedUnion('type', [
   z.strictObject({
     type: z.literal('reserve'),
     reserve: z.strictObject({ id: text, name: text, accountId: text }),
+    initials: object.exactOptional(),
   }),
+  z.strictObject({ type: z.literal('deleteReserve'), id: text }),
   z.strictObject({
     type: z.literal('recurring'),
     definition: z.strictObject({

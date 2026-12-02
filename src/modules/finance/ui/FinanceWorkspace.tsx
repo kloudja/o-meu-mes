@@ -4,7 +4,7 @@ import { DuplicateConfirmationRequired, type usePersistentStore } from '@/module
 import { newRequestId } from '@/modules/finance/client/requestId';
 import type { Event, Month, State } from '@/modules/finance/domain/model';
 import { DomainError } from '../domain/validation';
-import { accumulatedTotal, activeEvents, balance, canDeleteAccount, completed, defaultReserveInitial, effects, freeSaving, previousSavingBalance, reserveUse, savingGoals, savingProgress, totalUnallocated, initialPlan, linkableExpenses, obligations, pending, plannedSource, planTotal, realized, unassignedExpenseTotal } from '../domain/projections';
+import { accumulatedTotal, activeEvents, balance, canDeleteAccount, canDeleteReserve, completed, defaultReserveInitial, effects, freeSaving, previewExpenseReserveFinancing, previousSavingBalance, reserveReferences, reserveUse, savingGoals, savingPending, savingProgress, totalUnallocated, initialPlan, linkableExpenses, obligations, pending, plannedSource, planTotal, realized, unassignedExpenseTotal } from '../domain/projections';
 import { type Action, type FinancialAction } from '../domain/actions';
 import type { DuplicateNotice } from '../contracts/command';
 import { aid, rid, type Account, type Line, type Kind, type Recurring, type Reserve } from '@/modules/finance/domain/model';
@@ -94,9 +94,13 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
   const hasInvestment=m.lines.some(l=>l.kind==='investment');
   const reserveWarnings=screen==='savings'?reserveFunding(s,m):[];
   const funding=screen==='accounts'?accountFunding(s,m):null;
-  const reserveWarningText=({current,required,missing}:typeof reserveWarnings[number])=>missing!==null
-    ?`Faltam ${money(missing)} para cobrir as despesas previstas.`
-    :`Por apurar. ${current===null?'Saldo inicial por indicar. ':''}${required===null?'Valor por indicar no plano.':''}`;
+  const reserveWarningText=(row:typeof reserveWarnings[number])=>{
+    const {reserve,current,required,missing}=row;
+    if(missing===null)return `Por apurar. ${current===null?'Saldo inicial por indicar. ':''}${required===null?'Valor por indicar no plano.':''}`;
+    const planned=savingPending(m,reserve.id);
+    const base=`Faltam ${money(missing)} para cobrir as despesas previstas.`;
+    return planned&&planned>0?`${base} (${money(planned)} em reforços planeados no mês.)`:base;
+  };
   const monthKinds:Kind[]=['expense','income','saving'];
   if(hasInvestment||tab==='investment')monthKinds.push('investment');
   const modelKinds=s.base.some(l=>l.kind==='investment')?[...baseKinds,'investment' as const]:baseKinds;
@@ -178,10 +182,22 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
   const sourceId=(field='source')=>chooseId(field,sources,field==='source'?'SOURCE':'DESTINATION',field==='source'?'Escolha a origem do dinheiro na lista.':'Escolha o destino na lista.');
   const accountId=()=>chooseId('account',s.accounts,'ACCOUNT','Escolha uma conta da lista.');
   const categoryId=()=>chooseId('category',s.categories,'CATEGORY','Escolha uma categoria da lista.');
+  const editingReserve=modal?.kind==='reserve'&&modal.id?s.reserves.find(r=>r.id===modal.id):undefined;
+  const reserveBankMigration=modal?.kind==='reserve'&&editingReserve&&value('account')&&value('account')!==editingReserve.accountId
+    ?{
+      reserve:editingReserve,
+      newAccountId:value('account'),
+      refs:reserveReferences(s,editingReserve.id),
+      needsCurrentInitial:m.initials[aid(value('account'))]==null&&m.events.some(ev=>
+        !ev.voided&&((ev.type==='saving'&&ev.saving?.reserveId===editingReserve.id)||
+          (ev.type==='execution'&&ev.line?.kind==='saving'&&ev.line.reserveId===editingReserve.id)||
+          (ev.type==='transfer'&&Object.hasOwn(ev.deltas,rid(editingReserve.id))&&Object.hasOwn(ev.deltas,aid(editingReserve.accountId))))),
+    }:null;
   const operationSources=modal?.kind==='payment'
     ?[value('source'),...(selectedLine?.kind==='saving'&&selectedLine.reserveId?[rid(selectedLine.reserveId)]:[])]
     :modal?.kind==='transfer'?[value('source'),value('destination')]
     :modal?.kind==='save'&&!savingWithoutTransfer?[value('source'),savingBank,savingSource]
+    :reserveBankMigration?.needsCurrentInitial?[aid(reserveBankMigration.newAccountId)]
     :immediate?[effectiveSource]:[];
   const expenseSource=immediate&&value('kind')==='expense'?effectiveSource:
     (modal?.kind==='payment'&&selectedLine?.kind==='expense'&&!['total','detail'].includes(value('mode'))||
@@ -249,7 +265,10 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
   function openCorrection(entry:Event){
     const deltas=Object.entries(entry.deltas);
     const funding=entry.saving?.transferId ? m.events.find(e=>e.id===entry.saving!.transferId) : undefined;
-    const source=entry.reserveShortfall?.source??entry.reconciliation?.source??(funding?Object.entries(funding.deltas):deltas).find(([,n])=>n<0)?.[0]??deltas[0]?.[0]??'';
+    const source=entry.reserveShortfall?.source??entry.reconciliation?.source
+      ??(funding?Object.entries(funding.deltas):[]).find(([,n])=>n<0)?.[0]
+      ??deltas.find(([,n])=>n<0)?.[0]
+      ??deltas[0]?.[0]??'';
     const amount=entry.totalObservation?.observed??entry.reconciliation?.observed??entry.purchaseAmount??
       (entry.type==='transfer'?(deltas.find(([,n])=>n>0)?.[1]??0):entry.amount+(entry.saving?.extra??0));
     setValues({source,date:entry.date,amount:inputMoney(amount),note:entry.note,description:entry.description??'',
@@ -269,7 +288,10 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
       if(month<12)v.period=s.selected.slice(0,5)+String(month+1).padStart(2,'0');
       else if(year<9999)v.period=String(year+1).padStart(4,'0')+'-01';
     }
-    if(l)v={...v,name:l.name,amount:kind==='payment'&&l.variable?'':inputMoney(kind==='payment'?pending(m,l):l.plan),account:l.accountId,category:l.categoryId,kind:l.kind,source:l.accountId?plannedSource(l):'',reserve:l.reserveId??'',variable:l.variable?'true':'false',dueDate:l.dueDate??''};
+    if(l){
+      const existingAuto=!options.target?m.lines.find(x=>x.kind==='saving'&&x.sourceExpenseId===l.id&&x.reserveId===l.reserveId&&!completed(m,x.id)):undefined;
+      v={...v,name:l.name,amount:kind==='payment'&&l.variable?'':inputMoney(kind==='payment'?pending(m,l):l.plan),account:l.accountId,category:l.categoryId,kind:l.kind,source:l.accountId?plannedSource(l):'',reserve:l.reserveId??'',variable:l.variable?'true':'false',dueDate:l.dueDate??'',reserveFundingAccountId:existingAuto?.accountId??l.accountId};
+    }
     if(options.source){
       const suggestion=kind==='initial'&&options.source.startsWith('r:')?previousSavingBalance(s,m,options.source.slice(2)):null;
       v={...v,source:options.source,amount:inputMoney(balance(m,options.source)??suggestion?.amount)};
@@ -298,6 +320,10 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
       v={...v,name:account?.name??'',restricted:account?.restricted?'true':'false',color};
     }
     if(kind==='category'&&options.id)v.name=s.categories.find(c=>c.id===options.id)!.name;
+    if(kind==='reserve'){
+      const reserve=s.reserves.find(r=>r.id===options.id);
+      v={...v,name:reserve?.name??'',account:reserve?.accountId??(accounts.find(a=>!a.restricted)?.id??'')};
+    }
     setValues(v);setError('');setErrorCode('');setInitialErrorSource('');setModal({...options,kind,requestId:newRequestId(),revision:store.revision});
   }
   function close(){
@@ -419,9 +445,14 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
           validDate(value('date'),m.period);
           execution={amount:actual,date:value('date'),source:effectiveSource,shortfall:collectShortfall(),initials:collectInitials(),description:variable?value('description').trim():undefined,reserveAfter:collectReserveAfter()};
         }
-        action={type:'line',target:modal.target,line:{id,name,kind,plan:cents,accountId:account,categoryId:category,reserveId:kind==='saving'||kind==='expense'?reserve||undefined:undefined,variable,dueDate:modal.target?undefined:dueDate()},execution};
+        action={type:'line',target:modal.target,reserveFundingAccountId:!modal.target&&kind==='expense'&&reserve?(value('reserveFundingAccountId')||undefined):undefined,line:{id,name,kind,plan:cents,accountId:account,categoryId:category,reserveId:kind==='saving'||kind==='expense'?reserve||undefined:undefined,variable,dueDate:modal.target?undefined:dueDate()},execution};
         if(modal.target==='base')feedback='Modelo Base guardado para os meses ainda por criar.';
         else if(execution&&kind==='income')feedback=`${name} · ${money(execution.amount)} recebidos em ${dateLabel(execution.date)} · ${sourceName(execution.source)}. Gravação local confirmada.`;
+        else if(!modal.target&&kind==='expense'&&reserve&&reservePreview?.allocation){
+          feedback=reservePreview.allocation.extraNeeded>0
+            ?`Despesa guardada. Reforço automático de ${money(reservePreview.allocation.extraNeeded)} previsto para ${reserveLabel(reserveForm!)}.`
+            :`Despesa guardada. Coberta por ${reserveLabel(reserveForm!)} sem impacto adicional nas contas à ordem.`;
+        }
         break;
       }
       case 'goal':{
@@ -472,14 +503,24 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
       case 'account':{
         const name=value('name').trim();
         validName(name);
-        if(s.accounts.some(a=>a.id!==id&&a.name===name))throw new DomainError('NAME','Já existe uma conta com esse nome.');
+        if(s.accounts.some(a=>a.id!==id&&a.name.trim().toLocaleLowerCase('pt-PT')===name.toLocaleLowerCase('pt-PT')))throw new DomainError('NAME','Já existe uma conta com esse nome.');
         const account=s.accounts.find(a=>a.id===id);
         action={type:'account',account:{...account,id,name,color:value('color'),restricted:value('restricted')==='true'}};
         break;
       }
       case 'deleteAccount':action={type:'deleteAccount',id};feedback='Conta eliminada.';break;
-      case 'reserve':action={type:'reserve',reserve:{id,name:value('name').trim(),accountId:accountId()}};break;
-      case 'category':{validName(value('name'));if(s.categories.some(c=>c.id!==id&&c.name===value('name').trim()))throw new DomainError('NAME','Já existe uma categoria com esse nome.');action={type:'category',category:{...s.categories.find(c=>c.id===id),id,name:value('name').trim()}};break;}
+      case 'reserve':{
+        const initials=reserveBankMigration?.needsCurrentInitial?collectInitials():undefined;
+        action={type:'reserve',reserve:{id,name:value('name').trim(),accountId:accountId()},...(initials?{initials}:{})};
+        if(modal.id){
+          feedback=reserveBankMigration
+            ?`Poupança «${action.reserve.name}» atualizada para ${nameOf(action.reserve.accountId)} com propagação aos registos.`
+            :`Poupança «${action.reserve.name}» atualizada.`;
+        }
+        break;
+      }
+      case 'deleteReserve':action={type:'deleteReserve',id};feedback='Poupança eliminada.';break;
+      case 'category':{const name=value('name').trim();validName(name);if(s.categories.some(c=>c.id!==id&&c.name.trim().toLocaleLowerCase('pt-PT')===name.toLocaleLowerCase('pt-PT')))throw new DomainError('NAME','Já existe uma categoria com esse nome.');action={type:'category',category:{...s.categories.find(c=>c.id===id),id,name}};break;}
     }
     if(action){
       const executionLine=action.type==='line'&&action.line.kind==='expense'&&action.execution?action.line.id:null;
@@ -494,12 +535,13 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
       if(confirmation)showReceipt({...confirmation,eventId:result.resultId??confirmation.eventId});
       pendingReceipt.current=null;
       if(showRemainderSaving())return;
-      if(action.type==='reserve'){
+      if(action.type==='reserve'&&!modal.id){
         setValues(v=>({...v,reserve:action.reserve.id,goalId:'',amount:'',account:action.reserve.accountId,category:'',dueDate:''}));
         setModal({kind:'goal',reserveId:action.reserve.id,optionalGoal:true,requestId:newRequestId(),revision:store.getRevision?.()});
         return;
       }
       if(action.type==='deleteAccount')requestAnimationFrame(()=>document.getElementById('bank-accounts-title')?.focus());
+      if(action.type==='deleteReserve')requestAnimationFrame(()=>document.querySelector<HTMLElement>('.savings-toolbar button, .savings-toolbar input')?.focus());
       if(savingFromPlan&&modal.id)focusSavingDetail(modal.id);
     }
     if(modal.kind==='month'&&screen==='base'){setScreen('month');setTab('expense');window.scrollTo({top:0});}
@@ -617,7 +659,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
        const paymentSource=!baseKind&&l.kind==='expense'&&quickExecution(l)?.source;
        const paymentLabel=paymentSource?`Pagar com ${reserve?reserveLabel(reserve):sourceName(paymentSource)}`:'Pagar';
        return <article className={`movement${baseKind?' base-row':''}${wideAmounts?' wide-amounts':''}`} key={l.id} data-testid={`line-${l.id}`}>
-       <div className="movement-name"><button className="name-button" disabled={(readOnly&&!!baseKind)||busy||uncertain||conflict} onClick={()=>open(baseKind?'line':'detail',{id:l.id,target:baseKind?'base':undefined})}>{l.name}</button><div>{accountBadge(l.accountId)}{reserve&&l.kind==='expense'&&<span className="tiny"> · {sourceName(rid(reserve.id))}</span>}{reserve&&l.kind==='saving'&&reserve.accountId!==l.accountId&&<span className="tiny"> → {nameOf(reserve.accountId)}</span>}{date&&<time className="tiny" dateTime={date}> · {dateLabel(date)}</time>}</div>{!baseKind&&<span className={`status ${completed(m,l.id)?'done':realized(m,l.id)>0?'partial':''}`}>{status(l)}{excess>0&&status(l)!=='Excesso'?` · Excesso de ${money(excess)}`:excess>0?` de ${money(excess)}`:''}{addedAfterInitial(l)?' · Adicionado depois do plano inicial':m.snapshot&&initialPlan(m,l)!==l.plan?' · Plano alterado':''}</span>}{reserveSpent>0&&<span className="reserve-used">Usado da poupança · {money(reserveSpent)}</span>}</div>
+       <div className="movement-name"><button className="name-button" disabled={(readOnly&&!!baseKind)||busy||uncertain||conflict} onClick={()=>open(baseKind?'line':'detail',{id:l.id,target:baseKind?'base':undefined})}>{l.name}</button><div>{accountBadge(l.accountId)}{reserve&&l.kind==='expense'&&<span className="tiny"> · {sourceName(rid(reserve.id))}</span>}{reserve&&l.kind==='saving'&&reserve.accountId!==l.accountId&&<span className="tiny"> → {nameOf(reserve.accountId)}</span>}{!baseKind&&l.kind==='saving'&&l.sourceExpenseId&&<span className="tiny"> · Reforço automático</span>}{date&&<time className="tiny" dateTime={date}> · {dateLabel(date)}</time>}</div>{!baseKind&&<span className={`status ${completed(m,l.id)?'done':realized(m,l.id)>0?'partial':''}`}>{status(l)}{excess>0&&status(l)!=='Excesso'?` · Excesso de ${money(excess)}`:excess>0?` de ${money(excess)}`:''}{addedAfterInitial(l)?' · Adicionado depois do plano inicial':m.snapshot&&initialPlan(m,l)!==l.plan?' · Plano alterado':''}</span>}{reserveSpent>0&&<span className="reserve-used">Usado da poupança · {money(reserveSpent)}</span>}</div>
        <div className="amount"><small>{baseKind?'Previsto':'Plano atual'}</small>{money(l.plan)}</div>
        {!baseKind&&<><div className="amount realized"><small>Realizado</small>{money(realized(m,l.id))}</div><div className="amount"><small>Falta</small>{money(pending(m,l))}</div></>}
        <div className="line-actions">{baseKind?<button className="button small" disabled={readOnly||busy||uncertain||conflict} onClick={()=>open('line',{id:l.id,target:'base'})}>Editar</button>:<>
@@ -651,8 +693,19 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
     value={value('reserve')} invalid={invalidField(...reserveCodes)} error={fieldError(...reserveCodes)} onChange={id=>{
     const reserve=s.reserves.find(r=>r.id===id);
     set('reserve',id);
-    if(reserve&&value('kind')!=='saving')set('account',reserve.accountId);
+    if(reserve&&value('kind')!=='saving'){
+      set('account',reserve.accountId);
+      set('reserveFundingAccountId',reserve.accountId);
+    }
   }} required={value('kind')==='saving'}/>;
+  const reservePreview=modal?.kind==='line'&&!modal.target&&value('kind')==='expense'&&value('reserve')&&!immediate
+    ?previewExpenseReserveFinancing(s,m,{
+      id:modal.id??modal.requestId,
+      name:value('name').trim(),
+      plan:enteredAmount,
+      reserveId:value('reserve'),
+      dueDate:value('dueDate')||undefined,
+    }):null;
   const focusAmount=((modal?.kind==='payment'||modal?.fromExpenseRemainder&&!!value('source'))&&missingBalances.length===0)||modal?.kind==='initial'||modal?.kind==='reconcile'||modal?.kind==='goal'&&!!reserveForm;
   const amountField=(label='Montante (€)',required=true,hint?:string)=><label>{label}<MoneyInput autoFocus={focusAmount} data-initial-focus={focusAmount||undefined} name="amount" aria-label={label} value={value('amount')} onValue={v=>set('amount',v)} placeholder={required?'0,00':'Por indicar'} required={required} aria-invalid={invalidField('AMOUNT','MONEY_LIMIT','TOTAL_BELOW_PURCHASES')} aria-describedby={invalidField('AMOUNT','MONEY_LIMIT','TOTAL_BELOW_PURCHASES')?'form-error':hint?'amount-hint':undefined}/>{hint&&<small id="amount-hint">{hint}</small>}{fieldError('AMOUNT','MONEY_LIMIT','TOTAL_BELOW_PURCHASES')}{!error&&totalPreviewError?.code==='TOTAL_BELOW_PURCHASES'&&<span className="inline-error">{totalPreviewError.message}</span>}</label>;
   const completionField=<label className="checkbox"><input type="checkbox" checked={finishMovement} onChange={e=>set('complete',e.target.checked?'true':'false')}/>Concluir por este valor, mesmo que diferente do previsto</label>;
@@ -666,7 +719,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
   const accountCodes=immediate&&!value('reserve')?['ACCOUNT','FUNDS','SOURCE','RESTRICTED','INITIAL']:['ACCOUNT'];
   const accountLabel=modal?.kind==='recurring'?'Conta (opcional)':modal?.kind==='reserve'?'Banco onde está a poupança':modal?.kind==='goal'?'Banco de onde sai o reforço':
     modal?.kind==='line'?value('kind')==='income'?'Banco onde recebe o dinheiro':'Banco de onde sai o dinheiro':'Conta';
-  const accountField=<Choice label={accountLabel} name="account" options={s.accounts.filter(a=>(!a.archived||a.id===value('account'))&&(!(modal?.kind==='goal'||value('kind')==='saving')||!a.restricted))} emptyLabel={noAccounts} clearLabel={modal?.kind==='recurring'?'Sem conta':undefined} value={value('account')} onChange={setPlanAccount} required={modal?.kind!=='recurring'} invalid={invalidField(...accountCodes)} error={fieldError(...accountCodes)}/>;
+  const accountField=<Choice label={accountLabel} name="account" options={s.accounts.filter(a=>(!a.archived||a.id===value('account')||a.id===editingReserve?.accountId)&&(!(modal?.kind==='goal'||modal?.kind==='reserve'||value('kind')==='saving')||!a.restricted))} emptyLabel={noAccounts} clearLabel={modal?.kind==='recurring'?'Sem conta':undefined} value={value('account')} onChange={setPlanAccount} required={modal?.kind!=='recurring'} invalid={invalidField(...accountCodes)} error={fieldError(...accountCodes)}/>;
   const plannedDateField=<DateField label="Data prevista (opcional)" value={value('dueDate')} period={s.selected}
     optional onChange={date=>set('dueDate',date)} invalid={invalidField('DUE_DATE')}
     describedBy={invalidField('DUE_DATE')?'form-error':undefined} error={fieldError('DUE_DATE')}/>;
@@ -742,7 +795,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
     correct:'Corrigir registo',
     recurring:modal?.id?'Editar pagamento recorrente':'Novo pagamento recorrente',account:modal?.id?'Editar conta':'Adicionar conta',
     deleteAccount:'Eliminar conta',
-    category:modal?.id?'Editar categoria':'Adicionar categoria',reserve:'Criar poupança'
+    category:modal?.id?'Editar categoria':'Adicionar categoria',reserve:modal?.id?'Editar poupança':'Criar poupança',deleteReserve:'Eliminar poupança'
   };
 
   const openReminders=m.occurrences.filter(o=>o.state==='open').length;
@@ -788,6 +841,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
           <div className="plan-total">
             <span>{monthKindTotal[tab]} <small>Plano atual do mês</small></span>
             <div><strong>{tabLines.length&&!plannedCount?'Por apurar':money(planTotal(m,tab))}</strong>
+              {tab==='expense'&&tabLines.some(l=>l.reserveId)&&<small>Contas à ordem: {money(sum(tabLines.filter(l=>!l.reserveId).map(l=>l.plan??0)))} · Poupanças: {money(sum(tabLines.filter(l=>!!l.reserveId).map(l=>l.plan??0)))}</small>}
               {plannedCount<tabLines.length&&<small>{plannedCount?`Subtotal · ${plannedCount} de ${tabLines.length} movimentos`:'Valores por indicar no plano'}</small>}
             </div>
           </div>
@@ -892,6 +946,10 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
             <button className="button primary-soft" disabled={readOnly||busy||uncertain||conflict} onClick={()=>open('save',{reserveId:r.id})}>Poupar</button>
             {canAssociate&&<button className="text-button" disabled={readOnly||busy||uncertain||conflict} onClick={()=>open('associateSaving',{reserveId:r.id})}>Associar reforço já registado</button>}
             <HistoryDisclosure title="Histórico da poupança">{history(key)}</HistoryDisclosure>
+            <div className="account-actions savings-object-actions">
+              <button type="button" id={`edit-reserve-${r.id}`} className="text-button" disabled={readOnly||busy||uncertain||conflict} onClick={()=>open('reserve',{id:r.id,returnTo:`edit-reserve-${r.id}`})}>Editar poupança</button>
+              <button type="button" id={`delete-reserve-${r.id}`} className={`text-button${canDeleteReserve(s,r.id)?' danger':''}`} disabled={readOnly||busy||uncertain||conflict} onClick={()=>open('deleteReserve',{id:r.id,returnTo:`delete-reserve-${r.id}`})}>Eliminar poupança</button>
+            </div>
           </article>;
         })}</div>
         <section className="panel spaced" aria-labelledby="planned-savings-title">
@@ -999,6 +1057,16 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
         {immediate&&dateField}{!immediate&&!modal.target&&plannedDateField}{accountField}
         {(value('kind')!=='income'||modal.target)&&categoryField}
         {(value('kind')==='saving'||value('kind')==='expense')&&reserveSelect}
+        {reservePreview&&!reservePreview.report.known&&<p className="preview" role="status">O saldo de {reserveForm?reserveLabel(reserveForm):'esta poupança'} está por confirmar. Confirme o saldo em Poupanças para calcular reforços automáticos.</p>}
+        {reservePreview&&reservePreview.report.known&&reservePreview.allocation&&reservePreview.allocation.extraNeeded>0&&<div className="warning" role="status" data-testid="reserve-shortfall-notice">
+          <p>Saldo disponível em {reserveForm?reserveLabel(reserveForm):'poupança'}: <strong>{money(reservePreview.allocation.availableBefore)}</strong> · Coberto pela poupança: <strong>{money(reservePreview.allocation.covered)}</strong> · Reforço automático previsto: <strong>{money(reservePreview.allocation.extraNeeded)}</strong>.</p>
+          <p>Apenas os {money(reservePreview.allocation.extraNeeded)} do reforço afetam a disponibilidade prevista das contas à ordem.</p>
+          <Choice label="Conta que financia o reforço automático" name="reserveFundingAccountId"
+            options={accounts.filter(a=>!a.restricted)} emptyLabel={noAccounts}
+            value={value('reserveFundingAccountId')||(accounts.some(a=>a.id===reserveForm?.accountId&&!a.restricted)?reserveForm!.accountId:accounts.find(a=>!a.restricted)?.id??'')}
+            onChange={id=>set('reserveFundingAccountId',id)}/>
+        </div>}
+        {reservePreview&&reservePreview.report.known&&reservePreview.allocation&&reservePreview.allocation.extraNeeded===0&&<p className="preview" role="status">Coberta integralmente por {reserveForm?reserveLabel(reserveForm):'poupança'} ({money(reservePreview.allocation.availableBefore)} disponíveis). Sem impacto adicional nas contas à ordem.</p>}
         {reserveAfterField}
         {paymentShortfall}
         {modal.id&&<button type="button" className="text-button danger" onClick={async()=>{try{await run({type:'removeLine',id:modal.id!,target:modal.target},modal.target?'Definição removida do Modelo Base.':'Movimento removido do plano atual.',modal.requestId,modal.revision);close();}catch(e){formFailure(e);}}}>Remover do {modal.target==='base'?'Modelo Base':'plano atual'}</button>}
@@ -1080,13 +1148,45 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
         </div>
         <p className="preview">O montante em branco fica por indicar. Se escolher uma poupança, a conta é preenchida automaticamente.</p>
       </>}
-      {modal.kind==='reserve'&&<><label>Nome da poupança<input autoFocus value={value('name')} onChange={e=>set('name',e.target.value)} aria-invalid={invalidField('NAME')} aria-describedby={invalidField('NAME')?'form-error':undefined} required/>{fieldError('NAME')}</label>{accountField}<p className="preview">Depois pode indicar o total acumulado e definir quanto quer poupar neste mês.</p></>}
+      {modal.kind==='reserve'&&<>
+        <label>Nome da poupança<input autoFocus value={value('name')} onChange={e=>set('name',e.target.value)} aria-invalid={invalidField('NAME')} aria-describedby={invalidField('NAME')?'form-error':undefined} required/>{fieldError('NAME')}</label>
+        {accountField}
+        {reserveBankMigration?<div className="warning" data-testid="reserve-bank-migration-preview">
+          <p><strong>Migração de banco:</strong> {nameOf(reserveBankMigration.reserve.accountId)} → {nameOf(reserveBankMigration.newAccountId)}.</p>
+          <p>{reserveBankMigration.refs.lines||reserveBankMigration.refs.events||reserveBankMigration.refs.baseLines||reserveBankMigration.refs.recurring||reserveBankMigration.refs.occurrences
+            ?`Vão ser atualizados: ${reserveBankMigration.refs.lines} ${reserveBankMigration.refs.lines===1?'linha mensal':'linhas mensais'}, ${reserveBankMigration.refs.events} ${reserveBankMigration.refs.events===1?'movimento e efeitos':'movimentos e efeitos'}, ${reserveBankMigration.refs.baseLines} ${reserveBankMigration.refs.baseLines===1?'definição no Modelo Base':'definições no Modelo Base'}, ${reserveBankMigration.refs.recurring} ${reserveBankMigration.refs.recurring===1?'recorrente':'recorrentes'} e ${reserveBankMigration.refs.occurrences} ${reserveBankMigration.refs.occurrences===1?'lembrete':'lembretes'} em ${reserveBankMigration.refs.months.length} ${reserveBankMigration.refs.months.length===1?'mês':'meses'}.`
+            :'Ainda não há linhas nem movimentos associados a esta poupança.'}</p>
+          {reserveBankMigration.refs.snapshots>0&&<p>Os {reserveBankMigration.refs.snapshots} {reserveBankMigration.refs.snapshots===1?'plano inicial guardado mantém-se intacto':'planos iniciais guardados mantêm-se intactos'}.</p>}
+        </div>:!modal.id&&<p className="preview">Depois pode indicar o total acumulado e definir quanto quer poupar neste mês.</p>}
+      </>}
+      {modal.kind==='deleteReserve'&&(()=>{
+        const target=s.reserves.find(r=>r.id===modal.id);
+        const refs=modal.id?reserveReferences(s,modal.id):null;
+        const deletable=!!modal.id&&canDeleteReserve(s,modal.id);
+        return target&&refs&&<>
+          {deletable
+            ?<p>Eliminar definitivamente a poupança <strong>{target.name}</strong> ({nameOf(target.accountId)})? Para voltar a usá-la, terá de criar uma poupança nova.</p>
+            :<div className="warning" data-testid="reserve-delete-blocked">
+              <p>Não é possível eliminar <strong>{target.name}</strong> porque já tem registos ou referências que garantem a integridade dos saldos e do histórico:</p>
+              <ul>
+                {refs.initials>0&&<li>{refs.initials} {refs.initials===1?'mês com saldo inicial confirmado':'meses com saldo inicial confirmado'}</li>}
+                {refs.events>0&&<li>{refs.events} {refs.events===1?'movimento registado':'movimentos registados'}</li>}
+                {refs.lines>0&&<li>{refs.lines} {refs.lines===1?'linha no plano mensal':'linhas no plano mensal'} (incluindo despesas ou reforços)</li>}
+                {refs.baseLines>0&&<li>{refs.baseLines} {refs.baseLines===1?'definição no Modelo Base':'definições no Modelo Base'}</li>}
+                {refs.recurring>0&&<li>{refs.recurring} {refs.recurring===1?'pagamento recorrente':'pagamentos recorrentes'}</li>}
+                {refs.occurrences>0&&<li>{refs.occurrences} {refs.occurrences===1?'lembrete nos meses':'lembretes nos meses'}</li>}
+                {refs.snapshots>0&&<li>{refs.snapshots} {refs.snapshots===1?'plano inicial guardado':'planos iniciais guardados'}</li>}
+              </ul>
+              {refs.months.length>0&&<p>Meses afetados: {refs.months.map(monthLabel).join(', ')}.</p>}
+            </div>}
+        </>;
+      })()}
       {modal.kind==='category'&&nameField}
       {modal.kind==='account'&&<>{nameField}<label>Cor de identificação<input type="color" value={value('color')} onChange={e=>set('color',e.target.value)}/></label></>}
       {error&&!fieldCode&&<div id="form-error" role="alert" className="form-error"><p>{error}</p>
 
       </div>}
-    </div><div className="dialog-footer"><button type="button" className="button" onClick={close}>{modal.optionalGoal?'Agora não':'Cancelar'}</button><button className={`button ${modal.kind==='deleteAccount'?'danger':'primary'}`} type="submit" disabled={conflict||store.outdated||modal.kind==='link'&&!linkTarget}>{modal.kind==='deleteAccount'?'Eliminar definitivamente':modal.kind==='month'?'Abrir mês':missingBalances.length?'Confirmar saldos e registo':modal.kind==='payment'?'Confirmar registo':'Confirmar'}</button></div></fieldset></form>}</Dialog>}
+    </div><div className="dialog-footer">{modal.kind==='deleteReserve'&&!canDeleteReserve(s,modal.id!)?<button type="button" className="button" onClick={close}>Fechar</button>:<><button type="button" className="button" onClick={close}>{modal.optionalGoal?'Agora não':'Cancelar'}</button><button className={`button ${modal.kind==='deleteAccount'||modal.kind==='deleteReserve'?'danger':'primary'}`} type="submit" disabled={conflict||store.outdated||modal.kind==='link'&&!linkTarget}>{modal.kind==='deleteAccount'||modal.kind==='deleteReserve'?'Eliminar definitivamente':modal.kind==='month'?'Abrir mês':missingBalances.length?'Confirmar saldos e registo':modal.kind==='payment'?'Confirmar registo':'Confirmar'}</button></>}</div></fieldset></form>}</Dialog>}
   </div>;
 
   function history(source?:string,lineId?:string,accountHistory=false) {

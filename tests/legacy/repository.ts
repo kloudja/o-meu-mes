@@ -1,4 +1,4 @@
-import { aid } from '../../src/modules/finance/domain/model';
+import { aid, rid } from '../../src/modules/finance/domain/model';
 import { canonical } from '../../src/modules/finance/domain/actions';
 import { transact } from '../../src/modules/finance/domain/engine';
 import { DomainError, validPeriod } from '../../src/modules/finance/domain/validation';
@@ -36,6 +36,12 @@ export class Repository {
           db.prepare('DELETE FROM initials WHERE source=? AND amount IS NULL').run(source);
           db.prepare('DELETE FROM origins WHERE id=?').run(source);
           db.prepare('DELETE FROM accounts WHERE id=?').run(c.action.id);
+        }
+        if(c.action.type==='deleteReserve'){
+          const source=rid(c.action.id);
+          db.prepare('DELETE FROM initials WHERE source=? AND amount IS NULL').run(source);
+          db.prepare('DELETE FROM origins WHERE id=?').run(source);
+          db.prepare('DELETE FROM reserves WHERE id=?').run(c.action.id);
         }
         persist(db,next,this.fault);
         db.prepare('UPDATE meta SET revision=revision+1 WHERE id=1').run();

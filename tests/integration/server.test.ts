@@ -29,7 +29,12 @@ async function ask(child:ChildProcess,payload:object):Promise<Response> {
 }
 async function stop(child:ChildProcess){if(child.exitCode!==null)return;const exited=new Promise(r=>child.once('exit',r));child.kill();await exited;}
 function fixture(s=examples()){
-  const path=join(mkdtempSync(join(tmpdir(),'omeumes-test-server-')),'server.sqlite');migrate(path);const db=connect(path);db.exec('BEGIN IMMEDIATE');persist(db,s);db.exec('COMMIT');db.close();return path;
+  const path=join(mkdtempSync(join(tmpdir(),'omeumes-test-server-')),'server.sqlite');migrate(path);const db=connect(path);db.exec('BEGIN IMMEDIATE');
+  for(const row of db.prepare('SELECT period FROM months').all()){
+    const existing=String(row.period);
+    if(!Object.hasOwn(s.months,existing)){db.prepare('DELETE FROM initials WHERE period=?').run(existing);db.prepare('DELETE FROM months WHERE period=?').run(existing);}
+  }
+  persist(db,s);db.exec('COMMIT');db.close();return path;
 }
 const post=(child:ChildProcess,command:Command)=>ask(child,{command});
 it('encerrar o processo financeiro e reabrir conserva eventos, snapshot, alocações, saldos e recibos',async()=>{
