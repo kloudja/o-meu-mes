@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { readJsonSafe } from '@/shared/http';
 import type { Confirmed, Command, DuplicateNotice } from '../contracts/command';
 import type { Action } from '../domain/actions';
 import { DomainError } from '../domain/validation';
@@ -9,6 +10,7 @@ interface Ticket {
   requestId: string;
   period: string;
   status: 'pending' | 'confirmed' | 'closed';
+  resultId?: string | null;
 }
 export class DuplicateConfirmationRequired extends DomainError {
   constructor(
@@ -22,10 +24,12 @@ export function usePersistentStore(owner: string, space: string, initialPeriod?:
   const [confirmed, setConfirmed] = useState<Confirmed | null>(null),
     [busy, setBusy] = useState(false);
   const [inboxReady, setInboxReady] = useState(readOnly);
+  const [inboxError, setInboxError] = useState('');
   const [outdated, setOutdated] = useState(false);
   const [error, setError] = useState(''),
     [ticket, setTicket] = useState<Ticket | null>(null);
   const inboxVersion = useRef(0),
+    inboxReadyRef = useRef(readOnly),
     generation = useRef(0),
     selection = useRef(initialPeriod),
     current = useRef<Confirmed | null>(null);
@@ -50,7 +54,9 @@ export function usePersistentStore(owner: string, space: string, initialPeriod?:
         cache: 'no-store',
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15000)]),
       });
-      const data = await response.json();
+      const data = await readJsonSafe<T & { code?: string; message?: string; duplicate?: DuplicateNotice }>(
+        response,
+      );
       if (!response.ok) {
         if (response.status === 403 && valid(stamp)) {
           if (data.code === 'SPACE_ACCESS' || data.code === 'READ_ONLY')
@@ -59,10 +65,14 @@ export function usePersistentStore(owner: string, space: string, initialPeriod?:
             );
           else window.dispatchEvent(new Event('omeumes.access'));
         }
-        if (response.status === 409 && data.code === 'DUPLICATE')
-          throw new DuplicateConfirmationRequired(data.message, data.duplicate);
-        if (response.status < 500) throw new DomainError(data.code ?? 'ACCESS', data.message);
-        throw new Error(data.message);
+        if (response.status === 409 && data.code === 'DUPLICATE' && data.duplicate)
+          throw new DuplicateConfirmationRequired(
+            data.message || 'Confirmação de duplicado necessária.',
+            data.duplicate,
+          );
+        const message = data.message || 'Não foi possível concluir a operação.';
+        if (response.status < 500) throw new DomainError(data.code ?? 'ACCESS', message);
+        throw new Error(message);
       }
       return data;
     } finally {
@@ -106,17 +116,24 @@ export function usePersistentStore(owner: string, space: string, initialPeriod?:
     }
   }
   async function checkInbox() {
-    if (readOnly) return;
+    if (readOnly) {
+      inboxReadyRef.current = true;
+      setInboxReady(true);
+      setInboxError('');
+      return;
+    }
     const stamp = generation.current,
       version = ++inboxVersion.current;
     try {
       const data = await call<{ requests: Ticket[] }>('/api/requests' + query);
       if (valid(stamp) && version === inboxVersion.current && !flight.current) {
         if (!localUncertain.current) remember(data.requests[0] ?? null);
+        inboxReadyRef.current = true;
         setInboxReady(true);
+        setInboxError('');
       }
     } catch (e) {
-      if (valid(stamp)) setError((e as Error).message);
+      if (valid(stamp) && version === inboxVersion.current) setInboxError((e as Error).message);
     }
   }
   function invalidate() {
@@ -130,7 +147,9 @@ export function usePersistentStore(owner: string, space: string, initialPeriod?:
     if (period === selection.current && current.current) return;
     invalidate();
     selection.current = period;
+    inboxReadyRef.current = readOnly;
     setInboxReady(readOnly);
+    setInboxError('');
     setConfirmed(null);
     setOutdated(false);
     setBusy(false);
@@ -141,6 +160,16 @@ export function usePersistentStore(owner: string, space: string, initialPeriod?:
   }
   useLayoutEffect(() => () => invalidate(), []);
   useEffect(() => {
+    if (readOnly) {
+      inboxReadyRef.current = true;
+      localUncertain.current = false;
+      setInboxReady(true);
+      setInboxError('');
+      remember(null);
+    } else {
+      inboxReadyRef.current = false;
+      setInboxReady(false);
+    }
     const poll = () => {
       if (!document.hidden && !flight.current) {
         void refresh();
@@ -162,13 +191,13 @@ export function usePersistentStore(owner: string, space: string, initialPeriod?:
     duplicateConfirmation?: string,
   ) {
     if (readOnly) throw new DomainError('ACCESS', 'Neste espaço, a tua permissão é de leitura.');
-    if (!inboxReady || flight.current || recoverable.current)
+    if (!inboxReadyRef.current || flight.current || recoverable.current)
       throw new Error('Verifica primeiro a confirmação em curso.');
     if (!current.current) throw new Error('Aguarda a abertura do mês.');
     if (outdated) throw new DomainError('STALE_READ', 'Atualize os dados antes de confirmar.');
     const stamp = ++generation.current;
     inboxVersion.current++;
-    const period = current.current.state.selected || (action.type === 'month' ? action.period : '');
+    const period = action.type === 'month' ? action.period : current.current.state.selected;
     const command: Command = {
       period,
       requestId,
@@ -245,7 +274,10 @@ export function usePersistentStore(owner: string, space: string, initialPeriod?:
       if (!valid(stamp)) throw new Error('O contexto mudou.');
       localUncertain.current = false;
       remember(null);
-      return result.request.status === 'confirmed';
+      return {
+        committed: result.request.status === 'confirmed',
+        resultId: result.request.resultId ?? undefined,
+      };
     } finally {
       if (valid(stamp)) {
         flight.current = false;
@@ -262,7 +294,10 @@ export function usePersistentStore(owner: string, space: string, initialPeriod?:
     getRevision: () => current.current?.revision,
     historyHeaders: { 'X-Account': owner },
     spaceId: space,
-    busy: busy || !inboxReady,
+    busy,
+    inboxReady,
+    inboxError,
+    checkInbox,
     uncertain: !!ticket,
     pendingPeriod: ticket?.period,
     error,

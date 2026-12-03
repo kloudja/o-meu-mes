@@ -1,5 +1,5 @@
 import { locale } from '../../../shared/i18n/pt-PT';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { Dialog } from '../../../shared/ui/Dialog';
 import { Choice, Select } from '../../../shared/ui/Select';
 import { Icon } from '../../../shared/ui/Icon';
@@ -14,8 +14,6 @@ export interface MovementView {
 export const defaultMovementView:MovementView={order:'name',descending:false,group:'none',status:'all',account:'',category:'',afterSnapshot:false};
 
 type Option={id:string;name:string};
-const allAccounts={id:'',name:'Todos os bancos'};
-const allCategories={id:'',name:'Todas as categorias'};
 const orders=[{id:'name',name:'Nome'},{id:'plan',name:'Plano atual'},{id:'realized',name:'Realizado'},{id:'pending',name:'Falta'},{id:'date',name:'Data'}];
 const groups=[{id:'none',name:'Sem agrupamento'},{id:'category',name:'Categoria'},{id:'bank',name:'Banco'},{id:'date',name:'Data'}];
 const statuses=[{id:'all',name:'Todos os estados'},{id:'pending',name:'Por realizar'},{id:'done',name:'Concluídos'},{id:'unplanned',name:'Valor por indicar'}];
@@ -48,18 +46,32 @@ export function ActiveMovementFilters({value,onRemove,accounts,categories}:{
 export function MovementFilters({value,onApply,base=false,accounts,categories,hasSnapshot}: {
   value:MovementView;onApply:(view:MovementView)=>void;base?:boolean;accounts?:Option[];categories?:Option[];hasSnapshot?:boolean;
 }){
+  const errorId = useId();
   const [draft,setDraft]=useState<MovementView|null>(null);
+  const [pendingChoice,setPendingChoice]=useState<{account:boolean;category:boolean}>({account:false,category:false});
+  const [choiceErrors,setChoiceErrors]=useState<{account?:string;category?:string}>({});
   const set=<K extends keyof MovementView,>(key:K,next:MovementView[K])=>setDraft(current=>current&&({...current,[key]:next}));
   const count=Object.entries(defaultMovementView).filter(([key,initial])=>value[key as keyof MovementView]!==initial).length;
   const orderOptions=base?[orders[0],{...orders[1],name:'Previsto'}]:orders;
   const groupOptions=base?groups.filter(group=>group.id!=='date'):groups;
-  const apply=(next:MovementView)=>{onApply(next);setDraft(null);};
+  const close=()=>{setDraft(null);setPendingChoice({account:false,category:false});setChoiceErrors({});};
+  const apply=(next:MovementView)=>{onApply(next);close();};
   return <>
-    <button className="button filter-button" type="button" aria-haspopup="dialog" onClick={()=>setDraft(value)}>
+    <button className="button filter-button" type="button" aria-haspopup="dialog" onClick={()=>{setDraft(value);setPendingChoice({account:false,category:false});setChoiceErrors({});}}>
       <Icon name="filter" size={16}/>Filtros{count>0&&<span className="pill" aria-label={count===1?'1 opção ativa':`${count} opções ativas`}>{count}</span>}
     </button>
-    {draft&&<Dialog title="Filtros de movimentos" eyebrow="VISTA DA LISTA" onClose={()=>setDraft(null)}>
-      <form onSubmit={e=>{e.preventDefault();apply(draft);}}>
+    {draft&&<Dialog title="Filtros de movimentos" eyebrow="VISTA DA LISTA" onClose={close}>
+      <form noValidate onSubmit={e=>{
+        e.preventDefault();
+        if(pendingChoice.account||pendingChoice.category){
+          setChoiceErrors({
+            account:pendingChoice.account?'Escolha um banco da lista ou limpe o texto.':undefined,
+            category:pendingChoice.category?'Escolha uma categoria da lista ou limpe o texto.':undefined,
+          });
+          return;
+        }
+        apply(draft);
+      }}>
         <div className="dialog-body">
           <div className="form-two">
             <label>Ordenar por<Select data-initial-focus options={orderOptions} emptyLabel="Sem opções" value={draft.order} onChange={e=>set('order',e.target.value as Order)}/></label>
@@ -68,8 +80,16 @@ export function MovementFilters({value,onApply,base=false,accounts,categories,ha
           <label>Agrupar por<Select options={groupOptions} emptyLabel="Sem opções" value={draft.group} onChange={e=>set('group',e.target.value as Group)}/></label>
           {accounts&&categories&&<>
             <div className="form-two">
-              <Choice label="Banco" name="account" options={[allAccounts,...accounts]} emptyLabel="Sem bancos" value={draft.account} onChange={id=>set('account',id)}/>
-              <Choice label="Categoria" name="category" options={[allCategories,...categories]} emptyLabel="Sem categorias" value={draft.category} onChange={id=>set('category',id)}/>
+              <Choice label="Banco" name="account" options={accounts} clearLabel="Todos os bancos" emptyLabel="Sem bancos" value={draft.account}
+                invalid={!!choiceErrors.account} describedBy={choiceErrors.account?`${errorId}-account`:undefined}
+                error={choiceErrors.account&&<span id={`${errorId}-account`} role="alert" className="inline-error">{choiceErrors.account}</span>}
+                onPendingChange={pending=>{setPendingChoice(c=>({...c,account:pending}));if(!pending)setChoiceErrors(e=>({...e,account:undefined}));}}
+                onChange={id=>{set('account',id);setChoiceErrors(e=>({...e,account:undefined}));}}/>
+              <Choice label="Categoria" name="category" options={categories} clearLabel="Todas as categorias" emptyLabel="Sem categorias" value={draft.category}
+                invalid={!!choiceErrors.category} describedBy={choiceErrors.category?`${errorId}-category`:undefined}
+                error={choiceErrors.category&&<span id={`${errorId}-category`} role="alert" className="inline-error">{choiceErrors.category}</span>}
+                onPendingChange={pending=>{setPendingChoice(c=>({...c,category:pending}));if(!pending)setChoiceErrors(e=>({...e,category:undefined}));}}
+                onChange={id=>{set('category',id);setChoiceErrors(e=>({...e,category:undefined}));}}/>
             </div>
             <label>Estado<Select options={statuses} emptyLabel="Sem opções" value={draft.status} onChange={e=>set('status',e.target.value as Status)}/></label>
             <label className="checkbox"><input type="checkbox" checked={!!hasSnapshot&&draft.afterSnapshot} disabled={!hasSnapshot}

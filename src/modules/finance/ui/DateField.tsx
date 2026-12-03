@@ -49,6 +49,8 @@ export function DateField({
   const trigger = buttonRef ?? ownButton;
   const dialog = useRef<HTMLDialogElement>(null);
   const activeDay = useRef<HTMLButtonElement>(null);
+  const backdropPress = useRef(false);
+  const focusGrid = useRef(false);
   const [cursor, setCursor] = useState('');
   const open = cursor !== '';
   const today = calendarDate();
@@ -63,7 +65,14 @@ export function DateField({
     const panel = dialog.current;
     if (!panel) return;
     if (!panel.open) panel.showModal();
-    activeDay.current?.focus();
+    if (
+      focusGrid.current ||
+      !panel.contains(document.activeElement) ||
+      (document.activeElement instanceof HTMLElement && document.activeElement.matches(':disabled'))
+    ) {
+      focusGrid.current = false;
+      activeDay.current?.focus();
+    }
   }, [cursor]);
 
   function close() {
@@ -91,6 +100,7 @@ export function DateField({
       default: return;
     }
     event.preventDefault();
+    focusGrid.current = true;
     setCursor(clamp(next));
   }
 
@@ -110,7 +120,10 @@ export function DateField({
     const next = clamp(moveMonths(cursor, months));
     return (
       <button type="button" className="icon-button" aria-label={name} disabled={next.slice(0, 7) === month}
-        onClick={() => setCursor(next)}>
+        onClick={() => {
+          focusGrid.current = false;
+          setCursor(next);
+        }}>
         <span className={reverse ? 'calendar-previous' : 'calendar-next'}>
           <Icon name="chevron" size={15} />
           {Math.abs(months) === 12 && <Icon name="chevron" size={15} />}
@@ -125,7 +138,10 @@ export function DateField({
       <button ref={trigger} id={id} type="button" className="date-trigger" disabled={disabled}
         aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? `${id}-calendar` : undefined}
         aria-labelledby={`${id}-label ${id}-value`} aria-invalid={invalid} aria-describedby={describedBy}
-        onClick={() => setCursor(clamp(value || (period && !today.startsWith(period) ? min : today)))}>
+        onClick={() => {
+          focusGrid.current = true;
+          setCursor(clamp(value || (period && !today.startsWith(period) ? min : today)));
+        }}>
         <span id={`${id}-value`}>{value ? <time dateTime={value}>{dateLabel(value)}</time> : 'Por indicar'}</span>
         <Icon name="month" size={18} />
       </button>
@@ -134,9 +150,14 @@ export function DateField({
         <dialog ref={dialog} id={`${id}-calendar`} className="date-calendar" aria-label="Calendário"
           onCancel={event => { event.preventDefault(); event.stopPropagation(); close(); }}
           onKeyDown={keepFocus}
+          onPointerDown={event => {
+            event.stopPropagation();
+            backdropPress.current = event.target === event.currentTarget;
+          }}
           onClick={event => {
             event.stopPropagation();
-            if (event.target === event.currentTarget) close();
+            if (backdropPress.current && event.target === event.currentTarget) close();
+            backdropPress.current = false;
           }}>
           <div className="calendar-content">
             <div className="calendar-heading">
@@ -167,6 +188,7 @@ export function DateField({
               </tbody>
             </table>
             <div className="calendar-actions">
+              {today >= min && today <= max && <button type="button" className="text-button" onClick={() => choose(today)}>Hoje</button>}
               {optional && value && <button type="button" className="text-button" onClick={() => choose('')}>Limpar data</button>}
               <button type="button" className="button" onClick={close}>Cancelar</button>
             </div>

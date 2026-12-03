@@ -4,10 +4,11 @@ import { dateLabel, money, monthLabel } from '@/modules/finance/domain/money';
 import type { Month, Occurrence, State } from '@/modules/finance/domain/model';
 import { compareNames } from '@/shared/i18n/text';
 
-export function RecurringPayments({state,month,disabled,onEdit,onLink,onResolve,onView}:{
-  state:State;month:Month;disabled:boolean;onEdit:(id?:string)=>void;onLink:(id:string)=>void;
+export function RecurringPayments({state,month,readOnly,disabled,onEdit,onLink,onResolve,onView}:{
+  state:State;month:Month;readOnly:boolean;disabled:boolean;onEdit:(id?:string)=>void;onLink:(id:string)=>void;
   onResolve:(id:string,mode:'add'|'dismiss')=>void;onView:(id:string)=>void;
 }){
+  const writeDisabled=readOnly||disabled;
   const openCount=month.occurrences.filter(o=>o.state==='open').length;
   const expenses=linkableExpenses(month);
   const canLink=expenses.length>0;
@@ -34,11 +35,11 @@ export function RecurringPayments({state,month,disabled,onEdit,onLink,onResolve,
         </div>}
       </div>
       {o.state==='open'?<div className="recurring-actions">
-        {hasCandidate&&<button className="button small primary-soft" disabled={disabled} onClick={()=>onLink(o.id)}>Associar a movimento existente</button>}
-        <button className={hasCandidate?'button small':'button small primary-soft'} disabled={disabled} onClick={()=>onResolve(o.id,'add')}>{hasCandidate?'Criar despesa separada':'Adicionar ao plano'}</button>
-        {canLink&&!hasCandidate&&<button className="text-button" disabled={disabled} onClick={()=>onLink(o.id)}>Associar a movimento existente</button>}
-        <button className="text-button muted" disabled={disabled} onClick={()=>onResolve(o.id,'dismiss')}>Dispensar neste mês</button>
-      </div>:line&&<button className="button small" disabled={disabled} onClick={()=>onView(line.id)}>Ver no plano</button>}
+        {hasCandidate&&<button type="button" className="button small primary-soft" disabled={writeDisabled} onClick={()=>onLink(o.id)}>Associar a movimento existente</button>}
+        <button type="button" className={hasCandidate?'button small':'button small primary-soft'} disabled={writeDisabled} onClick={()=>onResolve(o.id,'add')}>{hasCandidate?'Criar despesa separada':'Adicionar ao plano'}</button>
+        {canLink&&!hasCandidate&&<button type="button" className="text-button" disabled={writeDisabled} onClick={()=>onLink(o.id)}>Associar a movimento existente</button>}
+        <button type="button" className="text-button muted" disabled={writeDisabled} onClick={()=>onResolve(o.id,'dismiss')}>Dispensar neste mês</button>
+      </div>:line&&<button type="button" className="button small" disabled={disabled} onClick={()=>onView(line.id)}>Ver no plano</button>}
     </article>;
   }
   return <>
@@ -51,7 +52,7 @@ export function RecurringPayments({state,month,disabled,onEdit,onLink,onResolve,
     </section>
     <section className="panel spaced monthly-section" id="definicoes-recorrentes" aria-labelledby="recurring-definitions-title">
       <div className="section-top recurring-definitions-head"><h2 id="recurring-definitions-title">Definições habituais</h2>
-        <button className="button small primary" disabled={disabled} onClick={()=>onEdit()}>Novo recorrente</button>
+        <button type="button" className="button small primary" disabled={writeDisabled} onClick={()=>onEdit()}>Novo recorrente</button>
       </div>
       <p className="panel-intro">As despesas recorrentes aparecem nos meses que abrir a partir daqui. Pode também escrever um lembrete para aparecer no painel antes do pagamento.</p>
       {state.recurring.length===0&&<div className="empty"><h3>Ainda sem pagamentos recorrentes</h3><p>Crie uma definição mensal ou anual para receber lembretes nos meses novos.</p></div>}
@@ -61,7 +62,7 @@ export function RecurringPayments({state,month,disabled,onEdit,onLink,onResolve,
           <p>{funding(r)}</p><span className="status">{r.active?'Ativo':'Inativo'}</span>
           {r.reminderText&&<p><strong>{r.reminderText}</strong> · {r.reminderDays===0?'No dia do pagamento':r.reminderDays===1?'1 dia antes':`${r.reminderDays} dias antes`}</p>}
         </div>
-        <button className="button small" disabled={disabled} onClick={()=>onEdit(r.id)}>Editar</button>
+        <button type="button" className="button small" disabled={writeDisabled} onClick={()=>onEdit(r.id)}>Editar</button>
       </article>)}
       <details className="calendar-rule"><summary>Como são calculadas as datas</summary><p>Se o dia 29, 30 ou 31 não existir no mês, o lembrete fica no último dia. Um pagamento anual de 29 de fevereiro fica a 28 nos anos comuns.</p></details>
     </section>

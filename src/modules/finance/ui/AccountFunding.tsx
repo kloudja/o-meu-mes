@@ -17,10 +17,10 @@ type Batch = Extract<Action,{type:'recordSuggestedTransfers'}>;
 interface Props {
   memory:FinanceMemory;space:string;month:Month;open:boolean;onOpenChange:(open:boolean)=>void;
   report:ReturnType<typeof accountFunding>;
-  busy:boolean;uncertain:boolean;disabled:boolean;dateDefault:string;revision?:number;outdated?:boolean;
+  busy:boolean;uncertain:boolean;readOnly:boolean;disabled:boolean;dateDefault:string;revision?:number;outdated?:boolean;
   onPrepare:(account:Account,amount:number,source:Account,date:string)=>void;
   onRecord:(action:Batch,revision?:number)=>Promise<void>;
-  refresh?:()=>Promise<Confirmed|false>;retry?:()=>Promise<void>;
+  refresh?:()=>Promise<Confirmed|false>;retry?:()=>Promise<boolean>;
 }
 
 export function AccountFunding(props:Props){
@@ -39,7 +39,7 @@ export function AccountFunding(props:Props){
   </>;
 }
 
-function FundingReview({memory,space,month,report,onOpenChange,busy,uncertain,disabled,dateDefault,revision,outdated,onPrepare,onRecord,refresh,retry}:Props){
+function FundingReview({memory,space,month,report,onOpenChange,busy,uncertain,readOnly,disabled,dateDefault,revision,outdated,onPrepare,onRecord,refresh,retry}:Props){
   const current={period:month.period,revision,report};
   const draft=memory.funding?.space===space&&memory.funding.period===month.period?memory.funding:undefined;
   const [review,setReview]=useState(draft?.review??current);
@@ -61,7 +61,8 @@ function FundingReview({memory,space,month,report,onOpenChange,busy,uncertain,di
   })[0];
   const stale=changed||error?.code==='CONFLICT'||error?.code==='BATCH_CHANGED';
   const dateError=error?.code==='DATE';
-  const blocked=disabled||refreshing||!!outdated;
+  const reviewBlocked=disabled||refreshing||!!outdated;
+  const writeBlocked=readOnly||reviewBlocked;
   const close=()=>{if(!busy&&!refreshing)onOpenChange(false);};
   useEffect(()=>{
     if(stale&&!busy&&!uncertain)reviewAlert.current?.scrollIntoView({block:'nearest'});
@@ -78,7 +79,7 @@ function FundingReview({memory,space,month,report,onOpenChange,busy,uncertain,di
     if(code==='DATE')requestAnimationFrame(()=>dateButton.current?.focus());
   }
   async function record(){
-    if(blocked||stale||submitting.current)return;
+    if(writeBlocked||stale||submitting.current)return;
     submitting.current=true;
     try{
       validDate(date,review.period);
@@ -109,7 +110,7 @@ function FundingReview({memory,space,month,report,onOpenChange,busy,uncertain,di
       {stale&&!uncertain&&<div ref={reviewAlert} className="warning" role="alert">
         <p>{!sameMonth?'O mês mudou.':changed?'As origens, os destinos ou os montantes sugeridos mudaram desde a revisão.':error?.code==='CONFLICT'||error?.code==='BATCH_CHANGED'?error.message:'Os dados foram atualizados desde a revisão.'} A lista abaixo é a que reviu. Reveja a nova lista ou prepare individualmente o que já fez no banco.</p>
         {altered&&<p>{altered.next.source.name} → {altered.next.destination.name}: de {money(altered.previous.amount)} para {money(altered.next.amount)}.</p>}
-        <button ref={reviewButton} className="button" disabled={blocked} onClick={reviewAgain}>Rever nova lista</button>
+        <button ref={reviewButton} className="button" disabled={reviewBlocked} onClick={reviewAgain}>Rever nova lista</button>
       </div>}
       <section className="funding-routes" aria-label="Transferências sugeridas">
         <h3>Transferências sugeridas</h3>
@@ -121,7 +122,7 @@ function FundingReview({memory,space,month,report,onOpenChange,busy,uncertain,di
             {repayment&&toReimburse>0&&<><p>Reposição de pagamentos</p><PaymentReasons reasons={repayment.reasons} limit={toReimburse}/></>}
             {route.amount>toReimburse&&<p>{money(route.amount-toReimburse)} para compromissos por realizar</p>}
           </div>
-          <button className="button small" disabled={blocked||!sameMonth} onClick={()=>{onOpenChange(false);onPrepare(route.destination,route.amount,route.source,date);}}>Preparar esta transferência</button>
+          <button className="button small" disabled={writeBlocked||!sameMonth} onClick={()=>{onOpenChange(false);onPrepare(route.destination,route.amount,route.source,date);}}>Preparar esta transferência</button>
         </article>;})}
         {!suggestions.length&&<p>Não há transferências a sugerir entre contas à ordem.</p>}
       </section>
@@ -142,16 +143,16 @@ function FundingReview({memory,space,month,report,onOpenChange,busy,uncertain,di
       {suggestions.length>0&&<form className="funding-confirm" noValidate onSubmit={e=>{e.preventDefault();void record();}}>
         <p><strong>{routes.length} {routes.length===1?'transferência':'transferências'} · {money(suggested)}</strong></p>
         <p>Registe o lote depois de efetuar todas as transferências no banco. Se fez só algumas, ou se os valores ou as datas foram diferentes, prepare cada transferência individualmente.</p>
-        <DateField label="Data efetiva" buttonRef={dateButton} value={date} period={review.period} disabled={blocked}
+        <DateField label="Data efetiva" buttonRef={dateButton} value={date} period={review.period} disabled={writeBlocked}
           onChange={day=>{setDate(day);if(dateError)setError(null);}} invalid={dateError}
           describedBy={dateError?'batch-date-error':undefined}
           error={dateError&&<span id="batch-date-error" className="inline-error" role="alert">{error.message}</span>}/>
-        <button className="button primary" disabled={blocked||stale}><Icon name="check" size={17}/>{routes.length===1?'Registar 1 transferência já efetuada':`Registar ${routes.length} transferências já efetuadas`}</button>
+        <button className="button primary" disabled={writeBlocked||stale}><Icon name="check" size={17}/>{routes.length===1?'Registar 1 transferência já efetuada':`Registar ${routes.length} transferências já efetuadas`}</button>
       </form>}
       {busy&&<p role="status">A confirmar gravação local…</p>}
-      {uncertain&&<div className="callout" role="alert"><p>Resposta por confirmar. Consulte o resultado antes de iniciar outro registo.</p><button className="button" disabled={busy} onClick={async()=>{try{await retry?.();onOpenChange(false);}catch(e){await failed(e);}}}>Verificar confirmação</button></div>}
+      {uncertain&&<div className="callout" role="alert"><p>Resposta por confirmar. Consulte o resultado antes de iniciar outro registo.</p><button type="button" className="button" disabled={busy} onClick={async()=>{try{if(await retry?.())onOpenChange(false);}catch(e){await failed(e);}}}>Verificar confirmação</button></div>}
       {error&&!stale&&!dateError&&!uncertain&&<p className="form-error" role="alert">{error.message}</p>}
     </div>
-    <div className="dialog-footer"><button className="button" disabled={busy||refreshing} onClick={close}>Fechar</button></div>
+    <div className="dialog-footer"><button type="button" className="button" disabled={busy||refreshing} onClick={close}>Fechar</button></div>
   </Dialog>;
 }

@@ -1,4 +1,4 @@
-import { chooseDate } from './calendar';
+import { chooseDate, chooseMonth } from './calendar';
 import { goToScreen } from './navigation';
 import { expect, test, type FinanceApi } from './application';
 import type { Page } from '@playwright/test';
@@ -17,7 +17,7 @@ const fits=async(page:Page)=>{
 };
 async function openMonth(page:Page,period:string,double=false){
   await newMonth(page).click();
-  await dialog(page).getByLabel('Mês',{exact:true}).fill(period);
+  await chooseMonth(dialog(page),period);
   const open=dialog(page).getByRole('button',{name:'Abrir mês',exact:true});
   // A confirmação tem vários pedidos; o prazo da asserção visual começa depois da gravação.
   const [saved]=await Promise.all([
@@ -139,7 +139,7 @@ for(const width of [1366,360,390])test.describe(`percursos renderizados a ${widt
     await fits(page);
     if(width===390)await picture(page,'modelo',width);
     await newMonth(page).click();
-    await expect(dialog(page).getByLabel('Mês',{exact:true})).toHaveValue('2026-12');
+    await expect(dialog(page).getByRole('button',{name:/^Mês /})).toHaveAccessibleName('Mês dezembro de 2026');
     await expect(dialog(page)).toContainText('9 definições do Modelo Base');
     if(width===1366)await picture(page,'abrir-mes',width);
     await dialog(page).getByRole('button',{name:'Abrir mês'}).dblclick();
@@ -169,7 +169,7 @@ async function send(api:FinanceApi,action:Action){
 
 test('grava agenda, data e plano inicial, reabre e preserva os saldos',async({page,finance})=>{
 
-  const period='9995-02';
+  const period='2031-02';
   const base={id:'phase4-base',name:'Seguro de teste',kind:'expense' as const,accountId:'act-r',categoryId:'cat-seguros',plan:8500};
   await send(finance,{type:'line',target:'base',line:base});
   await send(finance,{type:'reserve',reserve:{id:'phase4-reserve',name:'Reserva de teste',accountId:'moey-r'}});
@@ -202,7 +202,7 @@ test('grava agenda, data e plano inicial, reabre e preserva os saldos',async({pa
   await goToScreen(page, 'Pagamentos recorrentes');
   const occurrence=(name:string)=>page.locator('.recurring-row').filter({has:page.getByRole('heading',{name,exact:true})});
   const annual=occurrence(longName);
-  await expect(annual).toContainText('28/02/9995');
+  await expect(annual).toContainText('28/02/2031');
   await expect(annual).toContainText('Por indicar');
   await expect(annual).toContainText('Conta por indicar');
   await annual.getByRole('button',{name:'Adicionar ao plano'}).click();
@@ -226,7 +226,7 @@ test('grava agenda, data e plano inicial, reabre e preserva os saldos',async({pa
   expect(original.lines.filter(l=>l.name===longName)).toHaveLength(1);
   expect(original.events).toEqual([]);
   expect(original.initials['a:act-r']).toBe(30000);
-  expect(original.snapshot?.reminderDates?.[base.id]).toBe('9995-02-28');
+  expect(original.snapshot?.reminderDates?.[base.id]).toBe('2031-02-28');
 
   await goToScreen(page, 'Modelo Base');
   await page.getByTestId('line-phase4-base').getByRole('button',{name:'Editar',exact:true}).click();
@@ -242,11 +242,11 @@ test('grava agenda, data e plano inicial, reabre e preserva os saldos',async({pa
   await dialog(page).getByLabel('Montante habitual (€) · opcional').fill('99');
   await confirm(page).click();
   await expect(dialog(page)).toHaveCount(0);
-  await openMonth(page,'9996-02');
+  await openMonth(page,'2032-02');
   await goToScreen(page,'Plano e movimentos');
   await expect(page.getByTestId('line-phase4-base')).toContainText('99,00');
   await goToScreen(page, 'Pagamentos recorrentes');
-  await expect(annual).toContainText('29/02/9996');
+  await expect(annual).toContainText('29/02/2032');
   await expect(page.locator('.definition-row').filter({hasText:longName})).toContainText('29/02/2024');
   await openMonth(page,period);
   await page.reload();
@@ -257,7 +257,7 @@ test('grava agenda, data e plano inicial, reabre e preserva os saldos',async({pa
   await expect(account.locator('.balance-value')).toContainText('300,00');
   await goToScreen(page, 'Pagamentos recorrentes');
   await expect(annual).toContainText('Adicionado ao plano');
-  await expect(annual).toContainText('28/02/9995');
+  await expect(annual).toContainText('28/02/2031');
   expect((await read(finance,period)).state.months[period]).toEqual(original);
 
   const definition=page.locator('.definition-row').filter({hasText:longName});
@@ -270,16 +270,16 @@ test('grava agenda, data e plano inicial, reabre e preserva os saldos',async({pa
   await confirm(page).click();
   await expect(definition).toContainText('Inativo');
   await expect(definition).toContainText('Reserva de teste');
-  await expect(annual).toContainText('28/02/9995');
+  await expect(annual).toContainText('28/02/2031');
   // Uma resposta lenta, dentro dos 15 s do cliente, não deve gastar o prazo da asserção visual.
   await page.route('**/api/state?*',async route=>{
     const request=route.request();
-    if(request.method()==='POST'&&request.postDataJSON().action?.period==='9997-02'){
+    if(request.method()==='POST'&&request.postDataJSON().action?.period==='2033-02'){
       const response=await route.fetch();
       await new Promise(resolve=>setTimeout(resolve,6000));
       await route.fulfill({response});
     }else await route.continue();
   });
-  await openMonth(page,'9997-02');
+  await openMonth(page,'2033-02');
   await expect(annual).toHaveCount(0);
 });

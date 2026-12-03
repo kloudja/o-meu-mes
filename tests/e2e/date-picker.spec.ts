@@ -121,16 +121,31 @@ for (const width of [1366, 360]) {
       await expect(lastNovember).toBeFocused();
       await lastNovember.press('Shift+PageUp');
       await expect(calendarDay(calendar, '2025-11-30')).toBeFocused();
-      await calendar.getByRole('button', { name: 'Ano anterior' }).click();
-      await expect(calendarDay(calendar, '2024-11-30')).toBeFocused();
-      await calendar.getByRole('button', { name: 'Mês anterior' }).click();
-      await expect(calendarDay(calendar, '2024-10-30')).toBeFocused();
+      const prevYear = calendar.getByRole('button', { name: 'Ano anterior' });
+      const prevMonth = calendar.getByRole('button', { name: 'Mês anterior' });
+      await prevYear.click();
+      await expect(prevYear).toBeFocused();
+      await expect(calendarDay(calendar, '2024-11-30')).toBeVisible();
+      await prevMonth.click();
+      await expect(prevMonth).toBeFocused();
+      await expect(calendarDay(calendar, '2024-10-30')).toBeVisible();
       await page.screenshot({ path: info.outputPath('data-recorrente.png') });
       await calendarDay(calendar, '2024-10-31').click();
       await form.getByRole('button', { name: 'Confirmar', exact: true }).click();
       await expect(form).toHaveCount(0);
       const recurringState = await (await finance.read(period)).json();
       expect(recurringState.state.recurring.find((item: { id: string }) => item.id === 'prime').date).toBe('2024-10-31');
+
+      await recurring.getByRole('button', { name: 'Editar' }).click();
+      await reference.click();
+      await calendar.getByRole('button', { name: 'Hoje', exact: true }).click();
+      await expect(calendar).toHaveCount(0);
+      const expectedToday = await page.evaluate(() => {
+        const now = new Date();
+        return [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-');
+      });
+      await expect(reference.locator('time')).toHaveAttribute('datetime', expectedToday);
+      await form.getByRole('button', { name: 'Cancelar', exact: true }).click();
     });
 
     test('transporte da data efetiva para a transferência individual', async ({ page, openExamples }, info) => {

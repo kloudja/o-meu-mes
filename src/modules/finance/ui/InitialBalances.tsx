@@ -26,7 +26,7 @@ export function InitialBalances({sources,values,onChange,errorSource,error}:{
       {source.suggestion&&<p><button className="text-button" type="button" onClick={()=>onChange(source.id,inputMoney(source.suggestion!.amount))}>
         Usar sugestão de {monthLabel(source.suggestion.period)} · {money(source.suggestion.amount)}
       </button><br/><small>Confirme o valor que vê no banco antes de guardar.</small></p>}
-      {errorSource===source.id&&<p id="form-error" className="inline-error" role="alert">{error}</p>}
+      {error && errorSource===source.id&&<p id="form-error" className="inline-error" role="alert">{error}</p>}
     </div>;})}
     <p>Só será aplicado ao confirmar a operação. Cancelar não altera saldos.</p>
   </fieldset>;

@@ -1,5 +1,6 @@
 'use client';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { readJsonSafe } from '@/shared/http';
 import { ClosurePanel, RightsPanel } from './PrivacyPanel';
 import { forms, IdentityForm, type FormName, type Submit } from './IdentityForm';
 import type { IdentityView, Feedback } from '../contracts';
@@ -32,7 +33,12 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
   const [secret, setSecret] = useState('');
   const generation = useRef(0);
   const identity = useRef<string | null>(null);
-  const emailDraft = useRef<{ owner: string; value: string } | null>(null);
+  const [emailDraft, setEmailDraft] = useState<{ owner: string; value: string } | null>(null);
+  const emailDraftRef = useRef<{ owner: string; value: string } | null>(null);
+  const updateEmailDraft = useCallback((next: { owner: string; value: string } | null) => {
+    emailDraftRef.current = next;
+    setEmailDraft(next);
+  }, []);
   const authEvent = useRef(0);
   const channel = useRef<BroadcastChannel | null>(null);
   const inFlight = useRef(false);
@@ -47,9 +53,9 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
     const stamp = ++generation.current;
     try {
       const response = await fetch('/api/identity', { cache: 'no-store' });
-      const data = await response.json();
+      const data = await readJsonSafe<IdentityView & { message?: string }>(response);
       if (stamp !== generation.current) return;
-      if (!response.ok) throw new Error(data.message);
+      if (!response.ok) throw new Error(data.message || 'Não foi possível consultar a conta.');
       const next = data as IdentityView;
       const id = next.account?.id ?? null;
       if (id && id !== previousOwner.current) {
@@ -61,8 +67,8 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
         setMessage(id ? 'A conta ativa mudou.' : 'A sessão terminou. Volta a entrar.');
       }
       if (next.account?.scope === 'closure') clearWorkspace();
-      if (id && (emailDraft.current?.owner !== id || next.account?.scope !== 'account'))
-        emailDraft.current = null;
+      if (id && (emailDraftRef.current?.owner !== id || next.account?.scope !== 'account'))
+        updateEmailDraft(null);
       identity.current = id;
       setView(next);
     } catch {
@@ -72,7 +78,7 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
       setFailure(true);
       setMessage('Não foi possível consultar a conta. Verifica a ligação e tenta novamente.');
     }
-  }, [forget, clearWorkspace]);
+  }, [forget, clearWorkspace, updateEmailDraft]);
   useEffect(() => {
     function openLink() {
       const params = new URLSearchParams(location.hash.slice(1));
@@ -100,7 +106,7 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
     const changed = () => {
       ++authEvent.current;
       ++generation.current;
-      emailDraft.current = null;
+      updateEmailDraft(null);
       forget();
       setView(null);
       setMessage('');
@@ -130,24 +136,28 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
       window.removeEventListener('focus', focus);
       window.removeEventListener('pageshow', resume);
     };
-  }, [refresh, forget]);
+  }, [refresh, forget, clearWorkspace, updateEmailDraft]);
   const account = view?.account;
   useEffect(() => {
     if (!account || !view) return;
     const timer = setInterval(() => {
       if (!document.hidden && !inFlight.current) void refresh();
     }, view.refresh);
-    const expiry = setTimeout(
-      () => {
+    let expiry: ReturnType<typeof setTimeout> | undefined;
+    const scheduleExpiry = () => {
+      const remaining = account.expiresAt - Date.now();
+      if (remaining <= 0) {
         forget();
         setView(null);
         void refresh();
-      },
-      Math.max(0, account.expiresAt - Date.now()),
-    );
+        return;
+      }
+      expiry = setTimeout(scheduleExpiry, Math.min(remaining, 2_147_483_647));
+    };
+    expiry = setTimeout(scheduleExpiry, Math.max(0, Math.min(account.expiresAt - Date.now(), 2_147_483_647)));
     return () => {
       clearInterval(timer);
-      clearTimeout(expiry);
+      if (expiry) clearTimeout(expiry);
     };
   }, [account, view, refresh, forget]);
   const lastActivity = useRef(0);
@@ -176,7 +186,7 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
         headers: { 'Content-Type': 'application/json', ...(actor ? { 'X-Account': actor } : {}) },
         body: JSON.stringify({ action, ...data }),
       });
-      const result = (await response.json()) as Feedback;
+      const result = await readJsonSafe<Feedback>(response);
       if (actor !== identity.current) return { ok: false };
       await refresh();
       if (event !== authEvent.current || ((result.secret || result.codes) && actor !== identity.current))
@@ -186,7 +196,7 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
           channel.current?.postMessage('alterada');
         if (['logout', 'revokeAll', 'revoke', 'closeAccount'].includes(action)) {
           clearWorkspace();
-          emailDraft.current = null;
+          updateEmailDraft(null);
           forget();
         }
       }
@@ -204,7 +214,7 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
     }
   };
   function go(mode: FormName | 'home') {
-    emailDraft.current = null;
+    updateEmailDraft(null);
     setScreen(mode);
     setSecret('');
     setCodes([]);
@@ -215,8 +225,9 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
     setLink({ token: '', recovering: false });
     setCodes(result.codes ?? []);
     setSecret(result.secret ?? '');
-    const resume = action === 'login' && !!identity.current && emailDraft.current?.owner === identity.current;
-    if (!resume) emailDraft.current = null;
+    const resume =
+      action === 'login' && !!identity.current && emailDraftRef.current?.owner === identity.current;
+    if (!resume) updateEmailDraft(null);
     if (action === 'login') setProfile(!!resume);
     if (result.codes || action === 'activate') setProfile(true);
     setScreen(action === 'enroll' ? 'activate' : resume ? 'email' : 'home');
@@ -296,9 +307,9 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
               submit={submit}
               finish={finish}
               busy={busy}
-              draft={account && account.id === emailDraft.current?.owner ? emailDraft.current.value : ''}
+              draft={account && account.id === emailDraft?.owner ? emailDraft.value : ''}
               editEmail={(value) => {
-                if (account?.scope === 'account') emailDraft.current = { owner: account.id, value };
+                if (account?.scope === 'account') updateEmailDraft({ owner: account.id, value });
               }}
             />
             {current === 'login' ? (

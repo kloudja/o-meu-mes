@@ -1,3 +1,5 @@
+import { readJsonSafe } from '@/shared/http';
+
 export async function sharingRequest<T>(
   account: string,
   space: string | null,
@@ -17,11 +19,15 @@ export async function sharingRequest<T>(
       signal: AbortSignal.timeout(15000),
     },
   );
-  const payload = await res.json();
+  const payload = await readJsonSafe<
+    T & { message?: string; code?: string; fields?: Record<string, string> }
+  >(res);
   if (!res.ok) {
     if (res.status === 403 && payload.code === 'SPACE_ACCESS')
       window.dispatchEvent(new CustomEvent('omeumes.spaceAccess', { detail: { space, code: payload.code } }));
-    const error = new Error(payload.message) as Error & { fields?: Record<string, string> };
+    const error = new Error(payload.message || 'Não foi possível concluir o pedido.') as Error & {
+      fields?: Record<string, string>;
+    };
     error.fields = payload.fields;
     throw error;
   }

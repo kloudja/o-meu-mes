@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { readJsonSafe } from '@/shared/http';
 import { rid, type Month, type Category, type Event } from '../domain/model';
 import { activeEvents, reversedIds } from '../domain/projections';
 import { dateLabel, money } from '../domain/money';
@@ -52,6 +53,11 @@ export function MovementHistory({
   const reversed = reversedIds(m);
   const replacements = new Set(m.events.flatMap((e) => (e.corrects ? [e.corrects] : [])));
   const [order, setOrder] = useState<'movement' | 'registration'>('movement');
+  const [pendingVoid, setPendingVoid] = useState<string | null>(null);
+  const confirmVoidRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (pendingVoid) confirmVoidRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [pendingVoid]);
   const events = m.events.filter((e) =>
     lineId
       ? e.lineId === lineId
@@ -92,9 +98,9 @@ export function MovementHistory({
       .then(async (r) => {
         if (!r.ok) {
           if (r.status === 403 && !controller.signal.aborted) {
-            const failure = await r.json();
+            const failure = await readJsonSafe<{ code?: string }>(r).catch(() => null);
             if (controller.signal.aborted) return;
-            if (failure.code === 'SPACE_ACCESS')
+            if (failure?.code === 'SPACE_ACCESS')
               window.dispatchEvent(
                 new CustomEvent('omeumes.spaceAccess', { detail: { space, code: failure.code } }),
               );
@@ -102,14 +108,14 @@ export function MovementHistory({
           }
           throw new Error();
         }
-        const data: { entries: Detail[] } = await r.json();
-        if (!controller.signal.aborted) setDetails({ url, entries: data.entries });
+        const data = await readJsonSafe<{ entries: Detail[] }>(r);
+        if (!controller.signal.aborted) setDetails({ url, entries: data.entries ?? [] });
       })
       .catch(() => {
         if (!controller.signal.aborted) setDetails({ url, entries: [], error: true });
       });
     return () => controller.abort();
-  }, [url, owner, attempt]);
+  }, [url, owner, space, attempt]);
   if (!events.length) return <p className="empty-history">Ainda sem registos neste mês.</p>;
   return (
     <>
@@ -132,7 +138,9 @@ export function MovementHistory({
         {details.url === url && details.error && (
           <p role="alert">
             Falha ao consultar o histórico.{' '}
-            <button onClick={() => setAttempt((n) => n + 1)}>Tentar novamente</button>
+            <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+              Tentar novamente
+            </button>
           </p>
         )}
         {rows.map((base) => {
@@ -276,27 +284,56 @@ export function MovementHistory({
                 <div className="history-actions">
                   {canCorrect && (
                     <button
+                      type="button"
                       className="text-button"
                       disabled={disabled || details.url !== url || details.error}
-                      onClick={() => onCorrect(e)}
+                      onClick={() => {
+                        setPendingVoid(null);
+                        onCorrect(e);
+                      }}
                     >
                       Corrigir
                     </button>
                   )}
                   <button
+                    type="button"
                     className="text-button danger"
                     disabled={disabled}
-                    onClick={() =>
-                      onVoid(
-                        e.id,
-                        e.saving?.transferId || activeEvents(m).some((x) => x.saving?.transferId === e.id)
-                          ? 'Transferência e reforço anulados. Os saldos foram atualizados.'
-                          : 'Registo anulado. Os valores foram atualizados.',
-                      )
-                    }
+                    onClick={() => setPendingVoid(e.id)}
                   >
                     Anular
                   </button>
+                </div>
+              )}
+              {!readOnly && !inactive && !e.reverses && pendingVoid === e.id && (
+                <div
+                  ref={confirmVoidRef}
+                  className="inline-confirm"
+                  role="region"
+                  aria-label="Confirmar anulação"
+                >
+                  <p>Anular este registo? O histórico guarda a anulação e os saldos são atualizados.</p>
+                  <div className="inline-confirm-actions">
+                    <button
+                      type="button"
+                      className="button danger"
+                      disabled={disabled}
+                      onClick={() => {
+                        setPendingVoid(null);
+                        onVoid(
+                          e.id,
+                          e.saving?.transferId || activeEvents(m).some((x) => x.saving?.transferId === e.id)
+                            ? 'Transferência e reforço anulados. Os saldos foram atualizados.'
+                            : 'Registo anulado. Os valores foram atualizados.',
+                        );
+                      }}
+                    >
+                      Confirmar anulação
+                    </button>
+                    <button type="button" className="text-button" onClick={() => setPendingVoid(null)}>
+                      Cancelar
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -304,13 +341,19 @@ export function MovementHistory({
         })}
         {events.length > pageSize && (
           <div className="auth-actions">
-            <button className="button" disabled={!pageStart} onClick={() => setStart(pageStart - pageSize)}>
+            <button
+              type="button"
+              className="button"
+              disabled={!pageStart}
+              onClick={() => setStart(pageStart - pageSize)}
+            >
               Anterior
             </button>
             <span>
               {pageStart + 1}–{pageStart + rows.length} de {events.length}
             </span>
             <button
+              type="button"
               className="button"
               disabled={pageStart + rows.length >= events.length}
               onClick={() => setStart(pageStart + pageSize)}

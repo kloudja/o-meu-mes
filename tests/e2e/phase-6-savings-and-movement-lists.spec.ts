@@ -272,6 +272,7 @@ for (const { amount, actual, deviation, cents, partial } of [
       deltas: { 'a:moey-r': -cents, 'r:em': cents },
     });
     await dialog.getByRole('button', { name: 'Anular', exact: true }).last().click();
+    await dialog.getByRole('button', { name: 'Confirmar anulação', exact: true }).click();
     await expect(detailValue('Falta poupar')).toContainText(partial ? '60,00' : '100,00');
     await expect(dialog.getByRole('button', { name: 'Poupar', exact: true })).toBeVisible();
     const history = await readEvents();
@@ -301,5 +302,6 @@ test('concluir por zero aparece no histórico da poupança sem alterar o saldo',
   await reserve.getByText('Histórico da poupança').click();
   await expect(reserve.getByText('Objetivo do mês concluído sem novo reforço')).toBeVisible();
   await reserve.getByRole('button', { name: 'Anular', exact: true }).click();
+  await reserve.getByRole('button', { name: 'Confirmar anulação', exact: true }).click();
   await expect(goal.getByRole('button', { name: 'Poupar', exact: true })).toBeVisible();
 });

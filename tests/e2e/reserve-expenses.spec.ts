@@ -134,6 +134,7 @@ for (const { width, paid, remaining } of [
       await expect(value(savingCard, returned)).toHaveText(euros('5,00'));
       await expect(value(savingCard, spent)).toHaveText(euros('30,00'));
       await transfer.getByRole('button', { name: 'Anular', exact: true }).click();
+      await transfer.getByRole('button', { name: 'Confirmar anulação', exact: true }).click();
       await expectBalances('950,00', '950,00', '20,00', '50,00', '30,00');
 
       await expenseRow.getByRole('button', { name: 'Detalhe de Comprar jogo' }).click();
@@ -144,6 +145,7 @@ for (const { width, paid, remaining } of [
       await expectBalances('950,00', '950,00', '15,00', '50,00', '35,00');
       await expenseRow.getByRole('button', { name: 'Detalhe de Comprar jogo' }).click();
       await dialog.getByRole('button', { name: 'Anular', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Confirmar anulação', exact: true }).click();
       await expect(value(dialog, 'Realizado')).toHaveText(euros('0,00'));
       await page.keyboard.press('Escape');
       await expectBalances('950,00', '950,00', '50,00', '50,00', '0,00');
@@ -323,6 +325,7 @@ for (const funding of ['poupança', 'conta', 'por atribuir', 'segunda origem por
     expect(activeEvents(saved)[0].reserveShortfall?.unassigned).toBe(funding === 'por atribuir' ? 200 : 0);
     await detail.click();
     await dialog.getByRole('button', { name: 'Anular', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Confirmar anulação', exact: true }).click();
     await expect(value(dialog, 'Realizado')).toHaveText(euros('0,00'));
     saved = await readMonth();
     expect(activeEvents(saved)).toHaveLength(0);

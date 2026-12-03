@@ -1,3 +1,4 @@
+import { chooseMonth } from './calendar';
 import { goToScreen } from './navigation';
 import { expect, test } from './application';
 import type { Page } from '@playwright/test';
@@ -24,7 +25,7 @@ for(const width of [1366,390])test(`total entre contas, detalhe sem duplicar e c
   await page.screenshot({path:test.info().outputPath(`fase-2/detalhe-incluido-${width}.png`)});await dialog(page).getByRole('button',{name:'Confirmar registo'}).dblclick();await expect(page.locator('.toast')).toContainText('gasto e o saldo mantêm-se');
   await detail(page);await expect(dialog(page).locator('.detail-values>div').filter({has:page.getByText('Realizado',{exact:true})})).toContainText('50,00');await expect(dialog(page)).toContainText('Mercearia');await dialog(page).getByRole('button',{name:'Fechar',exact:true}).click();
   await purchase(page,'10');await detail(page);await expect(dialog(page).locator('.detail-values>div').filter({has:page.getByText('Realizado',{exact:true})})).toContainText('60,00');
-  const totalRow=dialog(page).locator('.history>div').filter({has:page.getByText('Ajuste conciliado do total acumulado',{exact:true})}).first();await totalRow.getByRole('button',{name:'Anular',exact:true}).click();await expect(dialog(page).getByRole('alert')).toContainText('dependentes');await expect(dialog(page).getByRole('alert')).toBeInViewport({ratio:1});await expect.poll(async()=>{const alert=await dialog(page).getByRole('alert').boundingBox();const footer=await dialog(page).locator('.dialog-footer').boundingBox();return !!alert&&!!footer&&alert.y+alert.height<=footer.y;}).toBe(true);
+  const totalRow=dialog(page).locator('.history>div').filter({has:page.getByText('Ajuste conciliado do total acumulado',{exact:true})}).first();await totalRow.getByRole('button',{name:'Anular',exact:true}).click();await totalRow.getByRole('button',{name:'Confirmar anulação',exact:true}).click();await expect(dialog(page).getByRole('alert')).toContainText('dependentes');await expect(dialog(page).getByRole('alert')).toBeInViewport({ratio:1});await expect.poll(async()=>{const alert=await dialog(page).getByRole('alert').boundingBox();const footer=await dialog(page).locator('.dialog-footer').boundingBox();return !!alert&&!!footer&&alert.y+alert.height<=footer.y;}).toBe(true);
   await page.screenshot({path:test.info().outputPath(`fase-2/historico-dependencias-${width}.png`)});await dialog(page).getByRole('button',{name:'Fechar',exact:true}).click();await goToScreen(page, 'Contas');
   await expect(page.locator('.account-card').filter({has:page.getByText('ActivoBank A',{exact:true})}).locator('.balance-value')).toContainText('900,00');
   await expect(page.locator('.account-card').filter({has:page.getByText('ActivoBank B',{exact:true})}).locator('.balance-value')).toContainText('240,00');
@@ -84,7 +85,7 @@ test('o mês mostra as despesas e as sobras apuradas até preencher o orçamento
 });
 
 test('insuficiência conjunta não grava iniciais; corrigir o mesmo formulário funciona',async({page})=>{
-  await page.getByRole('button',{name:'Novo mês',exact:true}).click();await dialog(page).getByLabel('Mês',{exact:true}).fill('2027-01');await dialog(page).getByRole('button',{name:'Abrir mês'}).click();
+  await page.getByRole('button',{name:'Novo mês',exact:true}).click();await chooseMonth(dialog(page),'2027-01');await dialog(page).getByRole('button',{name:'Abrir mês'}).click();
   await page.getByRole('tab',{name:'Poupanças'}).click();await page.getByTestId('line-save-em').getByRole('button',{name:'Poupar',exact:true}).click();
   await dialog(page).getByLabel('Saldo inicial — Moey! A (€)',{exact:true}).fill('50');await dialog(page).getByLabel(/Total acumulado antes deste registo — Poupança · Fundo Emergência/).fill('0');await dialog(page).getByRole('button',{name:'Confirmar saldos e registo'}).click();await expect(dialog(page).getByRole('alert')).toContainText('disponíveis');
   await dialog(page).getByLabel('Saldo inicial — Moey! A (€)',{exact:true}).fill('1000');await dialog(page).getByRole('button',{name:'Confirmar saldos e registo'}).click();await goToScreen(page, 'Contas');await expect(page.locator('.account-card').filter({has:page.getByText('Moey! A',{exact:true})}).locator('.balance-value')).toContainText('900,00');
@@ -101,6 +102,6 @@ test('conta arquivada continua utilizável no pagamento parcial de uma linha exi
 
 test('recebimento antes do plano inicial, anulação e novo registo atualizam saldo',async({page})=>{
   await page.getByRole('tab',{name:'Receitas',exact:false}).click();const line=page.getByTestId('line-income');await line.getByRole('button',{name:'Receber',exact:true}).dblclick();await expect(line).toContainText('Concluído');
-  await goToScreen(page, 'Contas');const account=page.locator('.account-card').filter({has:page.getByText('ActivoBank A',{exact:true})});await expect(account.locator('.balance-value')).toContainText('2.150,00');await account.getByText('Ver movimentos da conta').click();await dialog(page).getByRole('button',{name:'Anular',exact:true}).click();await expect(account.locator('.balance-value')).toContainText('950,00');await page.keyboard.press('Escape');
+  await goToScreen(page, 'Contas');const account=page.locator('.account-card').filter({has:page.getByText('ActivoBank A',{exact:true})});await expect(account.locator('.balance-value')).toContainText('2.150,00');await account.getByText('Ver movimentos da conta').click();await dialog(page).getByRole('button',{name:'Anular',exact:true}).click();await dialog(page).getByRole('button',{name:'Confirmar anulação',exact:true}).click();await expect(account.locator('.balance-value')).toContainText('950,00');await page.keyboard.press('Escape');
   await goToScreen(page, 'Plano e movimentos');await line.getByRole('button',{name:'Receber',exact:true}).click();await expect(line).toContainText('Concluído');await goToScreen(page,'Mês');await expect(page.getByRole('button',{name:'Guardar plano inicial',exact:true})).toBeEnabled();await goToScreen(page, 'Contas');await expect(account.locator('.balance-value')).toContainText('2.150,00');
 });

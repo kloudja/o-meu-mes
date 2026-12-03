@@ -6,6 +6,7 @@ import { useRef, useState } from 'react';
 
 import { Button } from '../../../shared/ui/Button';
 import { ErrorMessage } from '../../../shared/ui/Messages';
+import { readJsonSafe } from '../../../shared/http';
 
 type Operation = 'backup' | 'export';
 const dateFormat = new Intl.DateTimeFormat(locale, {
@@ -29,9 +30,12 @@ export function LocalFiles() {
     else setCopyMessage('');
     try {
       const response = await fetch(`/api/local-files?action=${action}`, { method: 'POST' });
-      if (!response.ok) throw new Error((await response.json()).message);
+      if (!response.ok) {
+        const failure = await readJsonSafe<{ message?: string }>(response).catch(() => ({ message: undefined }));
+        throw new Error(failure.message || 'Não foi possível concluir o pedido.');
+      }
       if (action === 'backup') {
-        const result = await response.json();
+        const result = await readJsonSafe<{ path: string; createdAt: string }>(response);
         if (typeof result.path !== 'string' || !Number.isFinite(Date.parse(result.createdAt))) {
           throw new Error('A resposta do backup não pôde ser confirmada. Pode voltar a criar uma cópia.');
         }

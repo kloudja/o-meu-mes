@@ -1,6 +1,6 @@
 'use client';
 
-import { type KeyboardEvent, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from '@/shared/ui/Icon';
 import { calendarDate, monthLabel } from '../domain/money';
 
@@ -12,34 +12,82 @@ const months = [
 ];
 const lastMonth = 9999 * 12 - 1;
 
-function periodAt(index: number) {
-  const year = Math.floor(index / 12) + 1;
-  return `${String(year).padStart(4, '0')}-${String((index % 12) + 1).padStart(2, '0')}`;
+function isValidPeriod(period: string) {
+  return /^\d{4}-(?:0[1-9]|1[0-2])$/.test(period) && Number(period.slice(0, 4)) >= 1;
 }
 
-export function MonthField({ value, onChange, disabled }: {
+function periodIndex(period: string) {
+  const index = (Number(period.slice(0, 4)) - 1) * 12 + Number(period.slice(5)) - 1;
+  return Math.max(0, Math.min(lastMonth, index));
+}
+
+function periodAt(index: number) {
+  const safe = Math.max(0, Math.min(lastMonth, index));
+  const year = Math.floor(safe / 12) + 1;
+  return `${String(year).padStart(4, '0')}-${String((safe % 12) + 1).padStart(2, '0')}`;
+}
+
+export function MonthField({
+  value,
+  onChange,
+  disabled,
+  label = 'Mês selecionado',
+  initialFocus,
+  invalid,
+  describedBy,
+  error,
+}: {
   value: string;
   onChange: (period: string) => void;
-  disabled: boolean;
+  disabled?: boolean;
+  label?: string;
+  initialFocus?: boolean;
+  invalid?: boolean;
+  describedBy?: string;
+  error?: ReactNode;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const activeMonth = useRef<HTMLButtonElement>(null);
+  const backdropPress = useRef(false);
+  const focusGrid = useRef(false);
   const [cursor, setCursor] = useState<number | null>(null);
   const today = calendarDate().slice(0, 7);
+  const validValue = isValidPeriod(value) ? value : '';
 
   useLayoutEffect(() => {
     const panel = dialog.current;
     if (!panel) return;
     if (!panel.open) panel.showModal();
-    activeMonth.current?.focus();
+    if (
+      focusGrid.current ||
+      !panel.contains(document.activeElement) ||
+      (document.activeElement instanceof HTMLElement && document.activeElement.matches(':disabled'))
+    ) {
+      focusGrid.current = false;
+      activeMonth.current?.focus();
+    }
   }, [cursor]);
 
   function close() {
     dialog.current?.close();
     setCursor(null);
     trigger.current?.focus({ preventScroll: true });
+  }
+
+  function keepFocus(event: KeyboardEvent<HTMLDialogElement>) {
+    event.stopPropagation();
+    if (event.key !== 'Tab') return;
+    const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>(
+      'button:not(:disabled):not([tabindex="-1"])',
+    );
+    const first = buttons[0];
+    const last = buttons[buttons.length - 1];
+    if (event.target === (event.shiftKey ? first : last)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first)?.focus();
+    }
   }
 
   function navigate(event: KeyboardEvent<HTMLTableElement>) {
@@ -57,32 +105,84 @@ export function MonthField({ value, onChange, disabled }: {
       default: return;
     }
     event.preventDefault();
+    focusGrid.current = true;
     setCursor(Math.max(0, Math.min(lastMonth, next)));
   }
 
   return (
     <div className="date-field">
-      <label id={`${id}-label`} htmlFor={id}>Mês selecionado</label>
-      <button ref={trigger} id={id} type="button" className="date-trigger" disabled={disabled}
-        aria-labelledby={`${id}-label ${id}-value`} aria-haspopup="dialog" aria-expanded={cursor !== null}
+      <label id={`${id}-label`} htmlFor={id}>{label}</label>
+      <button
+        ref={trigger}
+        id={id}
+        type="button"
+        className="date-trigger"
+        disabled={disabled}
+        data-initial-focus={initialFocus || undefined}
+        aria-labelledby={`${id}-label ${id}-value`}
+        aria-haspopup="dialog"
+        aria-expanded={cursor !== null}
         aria-controls={cursor !== null ? `${id}-calendar` : undefined}
-        onClick={() => setCursor((Number(value.slice(0, 4)) - 1) * 12 + Number(value.slice(5)) - 1)}>
-        <span id={`${id}-value`}><time dateTime={value}>{monthLabel(value)}</time></span>
+        aria-invalid={invalid}
+        aria-describedby={describedBy}
+        onClick={() => {
+          focusGrid.current = true;
+          setCursor(periodIndex(validValue || today));
+        }}
+      >
+        <span id={`${id}-value`}>
+          {validValue ? <time dateTime={validValue}>{monthLabel(validValue)}</time> : 'Por indicar'}
+        </span>
         <Icon name="month" size={18} />
       </button>
+      {error}
       {cursor !== null && (
-        <dialog ref={dialog} id={`${id}-calendar`} className="date-calendar month-calendar" aria-label="Escolher mês"
-          onCancel={event => { event.preventDefault(); close(); }}
-          onClick={event => { if (event.target === event.currentTarget) close(); }}>
+        <dialog
+          ref={dialog}
+          id={`${id}-calendar`}
+          className="date-calendar month-calendar"
+          aria-label="Escolher mês"
+          onCancel={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            close();
+          }}
+          onKeyDown={keepFocus}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            backdropPress.current = event.target === event.currentTarget;
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            if (backdropPress.current && event.target === event.currentTarget) close();
+            backdropPress.current = false;
+          }}
+        >
           <div className="calendar-content">
             <div className="calendar-heading">
-              <button type="button" className="icon-button" aria-label="Ano anterior" disabled={cursor < 12}
-                onClick={() => setCursor(cursor - 12)}>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Ano anterior"
+                disabled={cursor < 12}
+                onClick={() => {
+                  focusGrid.current = false;
+                  setCursor(cursor - 12);
+                }}
+              >
                 <span className="calendar-previous"><Icon name="chevron" size={15} /></span>
               </button>
               <h3 id={`${id}-year`} aria-live="polite">{Math.floor(cursor / 12) + 1}</h3>
-              <button type="button" className="icon-button" aria-label="Ano seguinte" disabled={cursor > lastMonth - 12}
-                onClick={() => setCursor(cursor + 12)}>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Ano seguinte"
+                disabled={cursor > lastMonth - 12}
+                onClick={() => {
+                  focusGrid.current = false;
+                  setCursor(cursor + 12);
+                }}
+              >
                 <span className="calendar-next"><Icon name="chevron" size={15} /></span>
               </button>
             </div>
@@ -95,10 +195,20 @@ export function MonthField({ value, onChange, disabled }: {
                       const period = periodAt(index);
                       const focused = index === cursor;
                       return (
-                        <td key={name} aria-selected={period === value}>
-                          <button type="button" ref={focused ? activeMonth : undefined} tabIndex={focused ? 0 : -1}
-                            aria-label={monthLabel(period)} aria-current={period === today ? 'date' : undefined}
-                            onClick={() => { close(); onChange(period); }}>{name}</button>
+                        <td key={name} aria-selected={period === validValue}>
+                          <button
+                            type="button"
+                            ref={focused ? activeMonth : undefined}
+                            tabIndex={focused ? 0 : -1}
+                            aria-label={monthLabel(period)}
+                            aria-current={period === today ? 'date' : undefined}
+                            onClick={() => {
+                              close();
+                              onChange(period);
+                            }}
+                          >
+                            {name}
+                          </button>
                         </td>
                       );
                     })}
@@ -107,6 +217,16 @@ export function MonthField({ value, onChange, disabled }: {
               </tbody>
             </table>
             <div className="calendar-actions">
+              <button
+                type="button"
+                className="text-button"
+                onClick={() => {
+                  close();
+                  onChange(today);
+                }}
+              >
+                Mês atual
+              </button>
               <button type="button" className="button" onClick={close}>Cancelar</button>
             </div>
           </div>

@@ -1,5 +1,6 @@
 'use client';
 import { useState, useEffect } from 'react';
+import { readJsonSafe } from '@/shared/http';
 import type { Account } from '../contracts';
 import type { Submit } from './IdentityForm';
 
@@ -36,8 +37,8 @@ async function api(path: string, account: string, body?: unknown) {
     headers: { 'Content-Type': 'application/json', 'X-Account': account },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.message);
+  const data = await readJsonSafe<Record<string, unknown> & { message?: string }>(response);
+  if (!response.ok) throw new Error(data.message || 'Não foi possível concluir o pedido.');
   return data;
 }
 export function RightsPanel({ account }: { account: Account }) {
@@ -50,7 +51,15 @@ export function RightsPanel({ account }: { account: Account }) {
   const [status, setStatus] = useState(''),
     [busy, setBusy] = useState(false);
   async function refresh() {
-    setData(await api('privacy', account.id));
+    const result = await api('privacy', account.id);
+    setData(
+      result as {
+        available: boolean;
+        operator: boolean;
+        cases: Ticket[];
+        notices: { message: string; at: number }[];
+      },
+    );
   }
   useEffect(() => {
     void refresh().catch((e) => setStatus(e.message));
@@ -78,7 +87,7 @@ export function RightsPanel({ account }: { account: Account }) {
       const r = await api('privacy', account.id, body);
       await refresh();
       form.reset();
-      setStatus(r.message);
+      setStatus(typeof r.message === 'string' ? r.message : '');
     } catch (e) {
       setStatus((e as Error).message);
     } finally {
@@ -263,7 +272,7 @@ export function ClosurePanel({ account, submit }: { account: Account; submit: Su
     [open, setOpen] = useState(restricted),
     [busy, setBusy] = useState(false),
     [status, setStatus] = useState('');
-  const refresh = async () => setSpaces((await api('closure', account.id)).spaces);
+  const refresh = async () => setSpaces((await api('closure', account.id)).spaces as Space[]);
   useEffect(() => {
     if (open) void refresh().catch((e) => setStatus(e.message));
   }, [open, account.id]);
@@ -375,8 +384,34 @@ function SpaceChoice({
   run: (form: HTMLFormElement) => void;
 }) {
   const [choice, setChoice] = useState('deleteSpace');
-  const action = s.delete_due ? 'cancelDeletion' : choice;
-  const pending = s.proposal?.status === 'pending' && s.proposal.expires > Date.now();
+  const [now, setNow] = useState(() => Date.now());
+  const proposalStatus = s.proposal?.status;
+  const proposalExpires = s.proposal?.expires ?? 0;
+  useEffect(() => {
+    if (proposalStatus !== 'pending') return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const schedule = () => {
+      const current = Date.now();
+      setNow(current);
+      const remaining = proposalExpires - current;
+      if (remaining > 0) {
+        timer = setTimeout(schedule, Math.min(remaining + 50, 2_147_483_647));
+      }
+    };
+    timer = setTimeout(schedule, 0);
+    return () => {
+      if (timer) clearTimeout(timer);
+    };
+  }, [proposalStatus, proposalExpires]);
+  const pending = s.proposal?.status === 'pending' && s.proposal.expires > now;
+  const validActions = s.delete_due
+    ? ['cancelDeletion']
+    : [
+        'deleteSpace',
+        ...(s.members.length > 0 && !pending ? ['proposeTransfer'] : []),
+        ...(pending ? ['cancelProposal'] : []),
+      ];
+  const action = validActions.includes(choice) ? choice : validActions[0];
   return (
     <details>
       <summary>

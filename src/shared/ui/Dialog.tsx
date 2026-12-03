@@ -1,37 +1,63 @@
 'use client';
 
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { Icon } from './Icon';
 export function Dialog({
   title,
   onClose,
   children,
   returnTo,
+  focusKey,
   eyebrow = 'REGISTO LOCAL DO MÊS',
 }: {
   title: string;
   onClose: () => void;
   children: React.ReactNode;
   returnTo?: string;
+  focusKey?: string;
   eyebrow?: string;
 }) {
+  const titleId = useId();
   const ref = useRef<HTMLDialogElement>(null);
   const backdropPress = useRef(false);
-  const [previous] = useState(() => document.activeElement as HTMLElement | null);
+  const returnToRef = useRef(returnTo);
+  const [previous] = useState(() =>
+    typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null,
+  );
+  useLayoutEffect(() => {
+    returnToRef.current = returnTo;
+  }, [returnTo]);
   useLayoutEffect(() => {
     const dialog = ref.current;
-    dialog?.showModal();
-    dialog?.querySelector<HTMLElement>('[data-initial-focus]')?.focus();
+    if (!dialog) return;
+    if (!dialog.open) dialog.showModal();
     return () => {
-      dialog?.close();
-      if (returnTo) document.getElementById(returnTo)?.focus({ preventScroll: true });
+      if (dialog.open) dialog.close();
+      const targetId = returnToRef.current;
+      if (targetId) document.getElementById(targetId)?.focus({ preventScroll: true });
       else if (previous?.isConnected) previous.focus({ preventScroll: true });
     };
-  }, [previous, returnTo]);
+  }, [previous]);
+  useLayoutEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const initial = dialog.querySelector<HTMLElement>('[data-initial-focus]:not(:disabled)');
+    if (initial) {
+      initial.focus();
+      return;
+    }
+    if (!dialog.contains(document.activeElement) || document.activeElement === dialog) {
+      const firstFocusable = Array.from(
+        dialog.querySelectorAll<HTMLElement>('button,a[href],input,select,textarea,summary,[tabindex]'),
+      ).find((el) => el.tabIndex >= 0 && !el.matches(':disabled') && el.getClientRects().length > 0);
+      (firstFocusable ?? dialog).focus();
+    }
+  }, [focusKey]);
   return (
     <dialog
       ref={ref}
-      aria-labelledby="dialog-title"
+      tabIndex={-1}
+      aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault();
         onClose();
@@ -64,7 +90,7 @@ export function Dialog({
       <div className="dialog-head">
         <div>
           <span className="eyebrow">{eyebrow}</span>
-          <h2 id="dialog-title">{title}</h2>
+          <h2 id={titleId}>{title}</h2>
         </div>
         <button type="button" className="icon-button" aria-label="Fechar diálogo" onClick={onClose}>
           <Icon name="close" />

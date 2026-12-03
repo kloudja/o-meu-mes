@@ -1,5 +1,6 @@
 'use client';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { readJsonSafe } from '@/shared/http';
 import { FinanceApp } from '../../finance/ui/FinanceApp';
 import type { FinanceMemory } from '../../finance/client/draft';
 import { newRequestId } from '../../finance/client/requestId';
@@ -64,11 +65,16 @@ export function SpacesHome({
     const version = ++listVersion.current;
     try {
       const r = await fetch('/api/spaces', { headers: { 'X-Account': owner }, cache: 'no-store' });
-      if (!r.ok) throw new Error('Não foi possível consultar os espaços.');
-      const result: { spaces: Space[] } = await r.json();
+      const result = await readJsonSafe<{ spaces?: Space[]; message?: string }>(
+        r,
+        'Não foi possível consultar os espaços.',
+      );
+      if (!r.ok || !Array.isArray(result.spaces))
+        throw new Error(result.message || 'Não foi possível consultar os espaços.');
       if (stamp !== token.current || version !== listVersion.current) return;
-      if (memory.space === undefined) memory.space = result.spaces[0]?.id ?? '';
-      const current = result.spaces.find((space) => space.id === memory.space);
+      const spaceList = result.spaces;
+      if (memory.space === undefined) memory.space = spaceList[0]?.id ?? '';
+      const current = spaceList.find((space) => space.id === memory.space);
       if (memory.space && !current) loseAccess();
       if (current) {
         if (current.role !== activeRole.current && activeRole.current) {
@@ -82,7 +88,7 @@ export function SpacesHome({
         }
         activeRole.current = current.role;
       }
-      setSpaces(result.spaces);
+      setSpaces(spaceList);
       setSelected(memory.space);
     } catch (e) {
       if (stamp === token.current && version === listVersion.current) setError((e as Error).message);
@@ -142,8 +148,8 @@ export function SpacesHome({
         headers: { 'Content-Type': 'application/json', 'X-Account': owner },
         body: JSON.stringify({ name: label, requestId: intent.current }),
       });
-      const data = await r.json();
-      if (!r.ok) throw new Error(data.message);
+      const data = await readJsonSafe<{ space: Omit<Space, 'shared'>; message?: string }>(r);
+      if (!r.ok) throw new Error(data.message || 'Não foi possível criar o espaço.');
       if (stamp !== token.current) return;
       const next: Space = { shared: 0, ...data.space };
       setSpaces((old) => [...(old ?? []).filter((s) => s.id !== next.id), next]);

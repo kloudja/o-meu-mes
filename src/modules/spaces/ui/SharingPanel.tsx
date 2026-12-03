@@ -310,8 +310,8 @@ export function SharingPanel({
                 <>
                   <p>
                     {owner
-                      ? `A aguardar resposta de ${view.members.find((m) => m.id === transfer.recipient)?.name}.`
-                      : `${view.members.find((m) => m.id === transfer.proposer)?.name} propôs que passes a gerir este espaço.`}{' '}
+                      ? `A aguardar resposta de ${view.members.find((m) => m.id === transfer.recipient)?.name ?? 'outro membro'}.`
+                      : `${view.members.find((m) => m.id === transfer.proposer)?.name ?? 'O proprietário'} propôs que passes a gerir este espaço.`}{' '}
                     Válida até {fecha(transfer.expires)}.
                   </p>
                   {owner ? (

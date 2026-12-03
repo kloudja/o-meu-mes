@@ -1,3 +1,4 @@
+'use client';
 import { useState } from 'react';
 
 export interface IssuedInvite {
@@ -8,10 +9,15 @@ export interface IssuedInvite {
 
 export function InviteText({ invite, onClose }: { invite: IssuedInvite; onClose: () => void }) {
   const [feedback, setFeedback] = useState('');
-  const text = `Convite para O meu mês. Aceitar dá acesso ao espaço e a todo o histórico. Entra ou regista-te com o email a que se destina este convite.\n\nCódigo: ${invite.code}\n\nPrivacidade: ${location.origin}/privacidade`;
+  const [origin] = useState(() => (typeof window !== 'undefined' ? window.location.origin : ''));
+  const [nativeShare] = useState(
+    () =>
+      typeof navigator !== 'undefined' &&
+      typeof navigator.share === 'function' &&
+      (!navigator.canShare || navigator.canShare({ title: 'Convite para O meu mês', text: '' })),
+  );
+  const text = `Convite para O meu mês. Aceitar dá acesso ao espaço e a todo o histórico. Entra ou regista-te com o email a que se destina este convite.\n\nCódigo: ${invite.code}\n\nPrivacidade: ${origin}/privacidade`;
   const data = { title: 'Convite para O meu mês', text };
-  const nativeShare =
-    typeof navigator.share === 'function' && (!navigator.canShare || navigator.canShare(data));
   async function copy(value: string, label: string) {
     try {
       await navigator.clipboard.writeText(value);

@@ -525,12 +525,17 @@ dialog .form-fields{display:contents}
 .date-calendar td{padding:0}
 .date-calendar td button{
   min-height:44px;width:100%;padding:0;border:1px solid transparent;border-radius:7px;
-  background:var(--surface);color:var(--ink);font-variant-numeric:tabular-nums;
+  background:var(--surface);color:var(--ink);font-variant-numeric:tabular-nums;transition:none;
 }
+.month-calendar td button{padding:4px 6px;font-size:13px;line-height:1.2;overflow-wrap:anywhere}
 .date-calendar td button:hover{background:var(--green-soft)}
 .date-calendar td button[aria-current=date]{border-color:var(--green)}
-.date-calendar td[aria-selected=true] button{background:var(--green);color:white;font-weight:650}
+.date-calendar td[aria-selected=true] button,.date-calendar td[aria-selected=true] button:hover{background:var(--green);color:white;font-weight:650}
 .date-calendar td button:focus-visible,.calendar-heading .icon-button:focus-visible{outline-offset:-2px}
 .date-calendar td[aria-selected=true] button:focus-visible{outline-color:white;outline-offset:-4px}
-.calendar-actions{display:flex;align-items:center;justify-content:flex-end;gap:16px;border-top:1px solid var(--line);padding-top:10px}
+.calendar-actions{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px 16px;border-top:1px solid var(--line);padding-top:10px}
 .calendar-actions button{min-height:44px}
+dialog{scroll-padding-bottom:84px}
+.history>div{flex-wrap:wrap}
+.inline-confirm{flex:1 1 100%;padding:12px;background:#f0f4ed;border:1px solid var(--line);border-radius:10px;display:grid;gap:8px}
+.inline-confirm-actions{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}

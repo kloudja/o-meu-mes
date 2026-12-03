@@ -1,4 +1,4 @@
-import { chooseDate } from './calendar';
+import { chooseDate, chooseMonth } from './calendar';
 import { expect, test, type FinanceApi } from './application';
 import type { Page } from '@playwright/test';
 import type { Action } from '../../src/modules/finance/domain/engine';
@@ -95,7 +95,7 @@ test('objetivo, reforço extra, associação, transferência e sugestão após r
   await confirm(page).click();
   expect((await read(finance)).state.months[period].lines.filter(l=>l.reserveId==='adjust-saving')).toHaveLength(1);
   await page.getByRole('button',{name:'Novo mês'}).click();
-  await dialog(page).getByLabel('Mês',{exact:true}).fill(next);
+  await chooseMonth(dialog(page),next);
   await dialog(page).getByRole('button',{name:'Abrir mês'}).click();
   await expect(saving(page).locator('.balance-value')).toContainText('160,00');
   const introduce=saving(page).getByRole('button',{name:'Introduzir Total Acumulado da Poupança'});

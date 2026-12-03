@@ -1,3 +1,4 @@
+import { chooseMonth } from './calendar';
 import { goToScreen } from './navigation';
 import { expect, test } from './application';
 import type { Page } from '@playwright/test';
@@ -64,6 +65,7 @@ for (const width of [1366, 360, 390]) {
     await expect(d(page)).toContainText('Sem referência');
     await expect(d(page).locator('.detail-values>div').filter({ hasText: /^Realizado/ })).toContainText('85,00');
     await d(page).getByRole('button', { name: 'Anular', exact: true }).click();
+    await d(page).getByRole('button', { name: 'Confirmar anulação', exact: true }).click();
     await expect(d(page)).toContainText('Anulado');
     await page.keyboard.press('Escape');
     await expect(page.getByRole('button', { name: 'Detalhe de Habitação', exact: true })).toBeFocused();
@@ -121,7 +123,7 @@ for (const width of [1366, 360, 390]) {
     await expect(santander.locator('.balance-value')).toContainText('100,00');
 
     await page.getByRole('button', { name: 'Novo mês', exact: true }).click();
-    await d(page).getByLabel('Mês', { exact: true }).fill('2026-12');
+    await chooseMonth(d(page), '2026-12');
     await d(page).getByRole('button', { name: 'Abrir mês' }).click();
     await goToScreen(page, 'Plano e movimentos');
     await expect(page.getByTestId('line-services')).toContainText('100,00');

@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import type { APIRequestContext, Page } from '@playwright/test';
 import { expect, syntheticCredentials, test } from './identity-application';
+import { chooseMonth } from './calendar';
 import { createTestSpace, registerOwner } from './application';
 import { goToScreen } from './navigation';
 
@@ -131,7 +132,7 @@ for (const width of [1366, 390]) {
       await expect(selectSpace(guestPage)).toHaveValue(personal.spaceId);
       await guestPage.getByRole('button', { name: 'Novo mês' }).click();
       const draft = guestPage.getByRole('dialog');
-      await draft.locator('input[type=month]').fill('2027-01');
+      await chooseMonth(draft, '2027-01');
       const settingsPage = await guestContext.newPage();
       await settingsPage.goto(application.url);
       await profile(settingsPage).click();
@@ -143,7 +144,7 @@ for (const width of [1366, 390]) {
       await settingsPage.close();
       await guestPage.bringToFront();
       await expect(selectSpace(guestPage)).toHaveValue(personal.spaceId);
-      await expect(draft.locator('input[type=month]')).toHaveValue('2027-01');
+      await expect(draft.getByRole('button', { name: 'Mês janeiro de 2027' })).toBeVisible();
       await draft.getByRole('button', { name: 'Fechar diálogo' }).click();
       await selectSpace(guestPage).selectOption(finance.spaceId);
       await goToScreen(guestPage, 'Plano e movimentos');

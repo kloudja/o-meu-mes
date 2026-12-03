@@ -27,17 +27,18 @@ export function FinanceApp({
   const [message, setMessage] = useState<{ text: string; role: 'alert' | 'status' }>();
   const [intent, setIntent] = useState(newRequestId);
   const { pendingPeriod } = store;
-  const blocked = store.busy || store.uncertain;
+  const blocked = store.busy || store.uncertain || (!readOnly && !store.inboxReady);
+  const alertText = message?.role === 'alert' ? message.text : store.error || store.inboxError;
   if (!store.state)
     return (
-      <section id="main" tabIndex={-1} className="auth-main">
-        <p role="status">{store.error || 'A abrir o espaço…'}</p>
+      <main id="main" tabIndex={-1} className="auth-main">
+        <p role={store.error ? 'alert' : 'status'}>{store.error || 'A abrir o espaço…'}</p>
         {store.error && (
-          <button className="button" onClick={() => void store.refresh()}>
+          <button type="button" className="button" onClick={() => void store.refresh()}>
             Tentar novamente
           </button>
         )}
-      </section>
+      </main>
     );
   if (!store.state.selected)
     return (
@@ -65,7 +66,7 @@ export function FinanceApp({
               }}
             >
               <MonthField
-                value={pendingPeriod ?? period}
+                value={pendingPeriod || period}
                 disabled={blocked}
                 onChange={(selected) => {
                   setPeriod(selected);
@@ -73,33 +74,38 @@ export function FinanceApp({
                   setIntent(newRequestId());
                 }}
               />
-              {message && (
-                <p role={message.role} className={message.role === 'alert' ? 'form-error' : undefined}>
-                  {message.text}
+              {message && message.role === 'status' && <p role="status">{message.text}</p>}
+              {alertText && (
+                <p role="alert" className="form-error">
+                  {alertText}
                 </p>
               )}
-              {store.error && (
-                <p role="alert" className="form-error">
-                  {store.error}
-                </p>
+              {!store.inboxReady && store.inboxError && (
+                <button type="button" className="button" onClick={() => void store.checkInbox()}>
+                  Tentar novamente
+                </button>
               )}
               <button type="submit" className="button primary" disabled={blocked}>
                 Criar primeiro mês
               </button>
-              {pendingPeriod && (
+              {store.uncertain && (
                 <>
-                  <p role="status">Confirmação por verificar · {monthLabel(pendingPeriod)}.</p>
+                  <p role="status">
+                    {pendingPeriod
+                      ? `Confirmação por verificar · ${monthLabel(pendingPeriod)}.`
+                      : 'Confirmação por verificar.'}
+                  </p>
                   <button
                     type="button"
                     className="button"
                     disabled={store.busy}
                     onClick={async () => {
                       setMessage(undefined);
-                      setPeriod(pendingPeriod);
+                      if (pendingPeriod) setPeriod(pendingPeriod);
                       try {
-                        const saved = await store.retry();
+                        const { committed } = await store.retry();
                         setMessage({
-                          text: saved ? 'Mês confirmado.' : 'Tentativa encerrada sem efeito.',
+                          text: committed ? 'Mês confirmado.' : 'Tentativa encerrada sem efeito.',
                           role: 'status',
                         });
                         setIntent(newRequestId());

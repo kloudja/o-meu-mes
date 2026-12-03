@@ -48,9 +48,11 @@ export function Choice({
   onChange,
   required = false,
   invalid = false,
+  describedBy,
   error,
   initialFocus,
   clearLabel,
+  onPendingChange,
 }: OptionList & {
   label: string;
   name: string;
@@ -58,18 +60,33 @@ export function Choice({
   onChange: (v: string) => void;
   required?: boolean;
   invalid?: boolean;
+  describedBy?: string;
   error?: React.ReactNode;
   initialFocus?: boolean;
   clearLabel?: string;
+  onPendingChange?: (pending: boolean) => void;
 }) {
   const id = useId(),
     listId = `${id}-options`;
   const input = useRef<HTMLInputElement>(null),
-    list = useRef<HTMLUListElement>(null);
+    list = useRef<HTMLUListElement>(null),
+    savedValue = useRef<string | null>(null);
   const [open, setOpen] = useState(false),
     [filter, setFilter] = useState<string | null>(null),
-    [highlight, setHighlight] = useState(-1);
+    [highlight, setHighlight] = useState(-1),
+    [prevValue, setPrevValue] = useState(value);
+  if (value !== prevValue) {
+    setPrevValue(value);
+    if (value !== '') {
+      setFilter(null);
+      setOpen(false);
+      setHighlight(-1);
+    }
+  }
   const empty = options.length === 0;
+  useLayoutEffect(() => {
+    if (value !== '') savedValue.current = null;
+  }, [value]);
   useLayoutEffect(() => {
     if (open) list.current?.scrollIntoView({ block: 'nearest' });
   }, [open]);
@@ -87,8 +104,10 @@ export function Choice({
     setHighlight(-1);
     input.current?.select();
   };
-  const choose = (id: string) => {
-    onChange(id);
+  const choose = (nextId: string) => {
+    savedValue.current = null;
+    onPendingChange?.(false);
+    onChange(nextId);
     close();
   };
   return (
@@ -96,8 +115,13 @@ export function Choice({
       className="choice"
       onBlur={(e) => {
         if (e.currentTarget.contains(e.relatedTarget)) return;
-        if (filter !== null) onChange('');
-        close();
+        setOpen(false);
+        setHighlight(-1);
+        if (filter !== null && filter.trim() === '') {
+          savedValue.current = null;
+          setFilter(null);
+          onPendingChange?.(false);
+        }
       }}
     >
       <label htmlFor={id}>{label}</label>
@@ -118,19 +142,52 @@ export function Choice({
           value={empty ? emptyLabel : (filter ?? selected?.name ?? '')}
           required={required}
           aria-invalid={invalid}
-          aria-describedby={invalid ? 'form-error' : undefined}
+          aria-describedby={describedBy}
           onClick={() => {
-            if (!open) showAll();
+            if (filter !== null) {
+              setOpen(true);
+              setHighlight(-1);
+            } else if (!open) {
+              showAll();
+            }
           }}
           onChange={(e) => {
-            setFilter(e.target.value);
+            const nextText = e.target.value;
+            if (filter === null) savedValue.current = value;
+            if (value !== '') onChange('');
+            setFilter(nextText);
             setHighlight(-1);
             setOpen(true);
+            onPendingChange?.(nextText.trim() !== '');
           }}
           onKeyDown={(e) => {
-            if (e.key === 'Escape' && open) {
+            if (e.key === 'Escape' && (open || filter !== null)) {
               e.preventDefault();
+              if (savedValue.current !== null && savedValue.current !== value) {
+                onChange(savedValue.current);
+              }
+              savedValue.current = null;
+              onPendingChange?.(false);
               close();
+              return;
+            }
+            if (e.key === 'Tab' && filter !== null) {
+              const normalized = filter.trim().toLocaleLowerCase(locale);
+              if (!normalized) {
+                savedValue.current = null;
+                onPendingChange?.(false);
+                close();
+                return;
+              }
+              const exact = choices.filter(
+                (option) => option.name.trim().toLocaleLowerCase(locale) === normalized,
+              );
+              if (exact.length === 1) {
+                choose(exact[0].id);
+              } else {
+                setOpen(false);
+                setHighlight(-1);
+              }
               return;
             }
             if (e.key === 'Enter' && open) {
@@ -141,16 +198,26 @@ export function Choice({
             }
             if (e.key === 'Enter' && !open) {
               e.preventDefault();
-              showAll();
+              if (filter !== null) {
+                setOpen(true);
+                setHighlight(-1);
+              } else {
+                showAll();
+              }
               return;
             }
             if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
             e.preventDefault();
             if (!open) {
-              showAll();
-              const selectedIndex = choices.findIndex((option) => option.id === value);
+              if (filter !== null) {
+                setOpen(true);
+              } else {
+                showAll();
+              }
+              const listItems = filter !== null ? visible : choices;
+              const selectedIndex = listItems.findIndex((option) => option.id === value);
               setHighlight(
-                selectedIndex >= 0 ? selectedIndex : e.key === 'ArrowDown' ? 0 : choices.length - 1,
+                selectedIndex >= 0 ? selectedIndex : e.key === 'ArrowDown' ? 0 : listItems.length - 1,
               );
               return;
             }
@@ -174,12 +241,26 @@ export function Choice({
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => {
             input.current?.focus();
-            if (open) close();
-            else showAll();
+            if (open) {
+              setOpen(false);
+              setHighlight(-1);
+            } else if (filter !== null) {
+              setOpen(true);
+              setHighlight(-1);
+            } else {
+              showAll();
+            }
           }}
         ></button>
         {!empty && open && (
-          <ul ref={list} id={listId} className="choice-options" role="listbox" aria-label={label}>
+          <ul
+            ref={list}
+            id={listId}
+            className="choice-options"
+            role="listbox"
+            aria-label={label}
+            onMouseDown={(e) => e.preventDefault()}
+          >
             {visible.map((option, index) => (
               <li
                 key={option.id}

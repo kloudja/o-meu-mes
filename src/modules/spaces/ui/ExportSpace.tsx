@@ -1,5 +1,6 @@
 'use client';
 import { useLayoutEffect, useRef, useState } from 'react';
+import { readJsonSafe } from '@/shared/http';
 export function ExportSpace({ space, account }: { space: string; account: string }) {
   const [status, setStatus] = useState(''),
     [busy, setBusy] = useState(false);
@@ -27,8 +28,8 @@ export function ExportSpace({ space, account }: { space: string; account: string
           cache: 'no-store',
           signal: controller.signal,
         });
-        const data = await r.json();
-        if (!r.ok) throw new Error(data.message);
+        const data = await readJsonSafe<{ message?: string; token?: string }>(r);
+        if (!r.ok) throw new Error(data.message || 'Não foi possível exportar o espaço.');
         return data;
       };
       const { token } = await send({ action: 'prepare' });

@@ -1,3 +1,4 @@
+import { chooseMonth } from './calendar';
 import { expect, test } from './application';
 import { goToScreen } from './navigation';
 import type { State } from '../../src/modules/finance/domain/model';
@@ -7,7 +8,7 @@ test('receitas mensais entram no plano e cada mês começa com o saldo calculado
   const dialog = page.getByRole('dialog');
   async function openMonth(period: string) {
     await page.getByRole('button', { name: 'Novo mês', exact: true }).click();
-    await dialog.getByLabel('Mês', { exact: true }).fill(period);
+    await chooseMonth(dialog, period);
     await dialog.getByRole('button', { name: 'Abrir mês', exact: true }).click();
     await expect(page.getByLabel('Mês selecionado')).toHaveValue(period);
   }

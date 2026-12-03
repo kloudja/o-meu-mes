@@ -27,13 +27,18 @@ export function inbox(db: DatabaseSync, ctx: SpaceContext, id?: string, period?:
     return {
       request:
         r && (!period || r.period === period)
-          ? { requestId: id, period: r.period, status: r.status }
+          ? {
+              requestId: id,
+              period: r.period,
+              status: r.status,
+              ...(r.result_id === null ? {} : { resultId: String(r.result_id) }),
+            }
           : legacyStatus(db, ctx, id, period),
     };
   }
   return {
     requests: db
-      .prepare(`SELECT request_id AS requestId,period,status FROM receipts
+      .prepare(`SELECT request_id AS requestId,period,status,result_id AS resultId FROM receipts
     WHERE space_id=? AND user_id=? AND acknowledged=0 ORDER BY rowid LIMIT 25`)
       .all(ctx.spaceId, ctx.userId),
   };
