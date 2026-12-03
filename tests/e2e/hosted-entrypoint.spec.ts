@@ -31,5 +31,14 @@ test('o domínio configurado apresenta o acesso à aplicação e os assets, incl
   expect(failures).toEqual([]);
   const rejected = await context.request.get(application.url, { headers: { host: 'other.example.invalid' } });
   expect(await rejected.text()).not.toContain('<div class="auth-shell"');
+  const rejectedPrivacy = await context.request.get(application.url + '/privacidade', {
+    headers: { host: 'other.example.invalid' },
+  });
+  expect(await rejectedPrivacy.text()).not.toContain('Privacidade dos convites');
+  const validPrivacy = await context.request.get(application.url + '/privacidade', {
+    headers: { host: new URL(origin).host },
+  });
+  expect(validPrivacy.status()).toBe(200);
+  expect(await validPrivacy.text()).toContain('Privacidade dos convites');
   await page.screenshot({ path: testInfo.outputPath('hosted-entrypoint.png') });
 });

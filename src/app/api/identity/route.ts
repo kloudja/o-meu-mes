@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { connect, databasePath } from '../../../server/storage.mjs';
+import { errorCode, logError } from '../../../server/log.mjs';
 import { allowTransition } from '../../../server/transition.mjs';
 import { executeIdentity, readIdentity, IdentityError } from '../../../modules/identity/account';
 import { fieldErrors, identityInput } from '../../../modules/identity/input';
@@ -93,11 +94,7 @@ async function handle(request: NextRequest, write: boolean) {
         if (db.isTransaction) db.exec('ROLLBACK');
         db.close();
       } catch (closeError) {
-        const code =
-          closeError && typeof closeError === 'object' && 'code' in closeError
-            ? String((closeError as { code?: unknown }).code ?? 'CLOSE_ERROR')
-            : 'CLOSE_ERROR';
-        console.error(JSON.stringify({ component: 'identity', event: 'db_close_error', code }));
+        logError('identity', 'db_close_error', { code: errorCode(closeError) });
       }
     }
   } catch (error) {
@@ -106,6 +103,7 @@ async function handle(request: NextRequest, write: boolean) {
         { message: error.message, fields: error.field ? { [error.field]: error.message } : undefined },
         error.status,
       );
+    logError('identity', 'unhandled_error', { status: 503, code: errorCode(error) });
     return json({ message: 'O serviço de identidade está temporariamente indisponível.' }, 503);
   }
 }

@@ -110,7 +110,12 @@ export function SharingPanel({
     const data = Object.fromEntries(new FormData(form));
     if (data.otp === '') delete data.otp;
     void change(
-      { action, ...data, ...(action === 'proposeTransfer' ? { spaceId: space } : {}) },
+      {
+        action,
+        ...data,
+        ...(action === 'proposeTransfer' || action === 'cancelProposal' ? { spaceId: space } : {}),
+        ...(action === 'cancelProposal' && transfer ? { transferId: transfer.id } : {}),
+      },
       message,
       form,
     );
@@ -309,43 +314,64 @@ export function SharingPanel({
                       : `${view.members.find((m) => m.id === transfer.proposer)?.name} propôs que passes a gerir este espaço.`}{' '}
                     Válida até {fecha(transfer.expires)}.
                   </p>
-                  <div className="auth-actions">
-                    {owner ? (
+                  {owner ? (
+                    <details>
+                      <summary>Cancelar proposta</summary>
+                      <form
+                        className="auth-form share-form"
+                        onSubmit={(e) => submit(e, 'cancelProposal', 'Proposta cancelada.')}
+                      >
+                        <label>
+                          Palavra-passe{' '}
+                          <input type="password" name="password" autoComplete="current-password" required />
+                        </label>
+                        <label>
+                          Código do autenticador (se estiver ativo)
+                          <input
+                            name="otp"
+                            autoComplete="one-time-code"
+                            inputMode="numeric"
+                            pattern="[0-9]{6}"
+                            maxLength={6}
+                            aria-invalid={!!fields.otp}
+                            aria-describedby={fields.otp ? label + '-cancel-otp' : undefined}
+                          />
+                        </label>
+                        {fields.otp && (
+                          <small className="inline-error" id={label + '-cancel-otp'}>
+                            {fields.otp}
+                          </small>
+                        )}
+                        <button className="button" disabled={busy}>
+                          Confirmar cancelamento
+                        </button>
+                      </form>
+                    </details>
+                  ) : (
+                    <div className="auth-actions">
+                      <button
+                        className="button primary"
+                        disabled={busy}
+                        onClick={() =>
+                          void change(
+                            { action: 'acceptTransfer', id: transfer.id },
+                            'Propriedade transferida.',
+                          )
+                        }
+                      >
+                        Aceitar propriedade
+                      </button>
                       <button
                         className="button"
                         disabled={busy}
                         onClick={() =>
-                          void change({ action: 'cancelTransfer', id: transfer.id }, 'Proposta cancelada.')
+                          void change({ action: 'declineTransfer', id: transfer.id }, 'Proposta recusada.')
                         }
                       >
-                        Cancelar proposta
+                        Recusar proposta
                       </button>
-                    ) : (
-                      <>
-                        <button
-                          className="button primary"
-                          disabled={busy}
-                          onClick={() =>
-                            void change(
-                              { action: 'acceptTransfer', id: transfer.id },
-                              'Propriedade transferida.',
-                            )
-                          }
-                        >
-                          Aceitar propriedade
-                        </button>
-                        <button
-                          className="button"
-                          disabled={busy}
-                          onClick={() =>
-                            void change({ action: 'declineTransfer', id: transfer.id }, 'Proposta recusada.')
-                          }
-                        >
-                          Recusar proposta
-                        </button>
-                      </>
-                    )}
-                  </div>
+                    </div>
+                  )}
                 </>
               ) : view.members.length === 1 ? (
                 <p>Adiciona um membro para poderes propor a transferência.</p>

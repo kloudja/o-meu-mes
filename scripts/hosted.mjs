@@ -12,6 +12,7 @@ import {
 import { currentSchema } from '../src/server/transition.mjs';
 import { createBackup } from '../src/server/local-files.mjs';
 import { lockDatabase } from './instance-lock.mjs';
+import { errorCode, logError } from '../src/server/log.mjs';
 import { startBackgroundJobs } from '../src/server/background-jobs.mjs';
 import { requestLoopback } from './hosted-http.mjs';
 
@@ -77,7 +78,8 @@ try {
       reason = 'application page missing';
       if (!/<div\b[^>]*class="auth-shell"/.test(entry.body)) throw new Error();
       response.writeHead(200, { 'Cache-Control': 'no-store' }).end('ready\n');
-    } catch {
+    } catch (error) {
+      logError('hosted', 'readiness_failed', { status: 503, reason, code: errorCode(error) });
       response.writeHead(503, { 'Cache-Control': 'no-store' }).end('unavailable: ' + reason + '\n');
     }
   });
@@ -98,12 +100,18 @@ try {
   }
   process.once('SIGTERM', () => void stop('SIGTERM'));
   process.once('SIGINT', () => void stop('SIGINT'));
-  child.once('error', () => void stop());
-  child.once('exit', () => {
-    if (!stopping) void stop();
+  child.once('error', (error) => {
+    logError('hosted', 'child_error', { code: errorCode(error) });
+    void stop();
+  });
+  child.once('exit', (code, signal) => {
+    if (!stopping) {
+      logError('hosted', 'child_exit', { exitCode: code, signal });
+      void stop();
+    }
   });
 } catch (error) {
   lock?.close();
-  console.error('Arranque alojado recusado:', error.message);
+  logError('hosted', 'startup_error', { code: errorCode(error) });
   process.exitCode = 1;
 }

@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -5,7 +6,11 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { NextRequest } from 'next/server';
 import { afterEach, expect, it, vi } from 'vitest';
+import { POST as identityPost } from '../../src/app/api/identity/route';
+import { digest } from '../../src/modules/identity/secrets.mjs';
+import { spaceRoute } from '../../src/server/http';
 import { hostedSettings } from '../../src/server/hosted-config.mjs';
 import {
   initializeHostedDatabase,
@@ -13,7 +18,7 @@ import {
   prepareHostedDatabase,
 } from '../../src/server/hosted-database.mjs';
 import { allowTransition } from '../../src/server/transition.mjs';
-import { connect, migrate } from '../../src/server/storage.mjs';
+import { APP_ID, connect, migrate, migrations } from '../../src/server/storage.mjs';
 import { lockDatabase } from '../../scripts/instance-lock.mjs';
 import { startBackgroundJobs } from '../../src/server/background-jobs.mjs';
 import { requestLoopback } from '../../scripts/hosted-http.mjs';
@@ -277,4 +282,104 @@ it('saved cents and receipt survive prepare/reopen and reconciled backup; mainte
   } finally {
     db.close();
   }
+});
+
+it('hosted-recover reconciles backup without migrating and refuses incompatible backup schema versions', async () => {
+  const { path, root } = setup();
+  initializeHostedDatabase();
+  const backup = await createBackup(path);
+  const recoveredOk = join(root, 'database', 'recovered-cli.sqlite');
+  const okRun = spawnSync(process.execPath, ['scripts/hosted-recover.mjs', backup.path, recoveredOk], {
+    env: process.env,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  expect(okRun.status, okRun.stderr).toBe(0);
+  expect(okRun.stdout).toContain('Reconciliação concluída.');
+  vi.stubEnv('OMEUMES_DB_PATH', recoveredOk);
+  checkHostedDatabase(recoveredOk);
+
+  // Simula backup válido com versão de esquema anterior (v8)
+  const v8BackupPath = join(root, 'backup-v8.sqlite');
+  const v8Edit = new DatabaseSync(v8BackupPath);
+  try {
+    v8Edit.exec('PRAGMA foreign_keys=OFF;');
+    for (const step of migrations.slice(0, 8)) v8Edit.exec(step);
+    v8Edit.exec(`PRAGMA user_version=8; PRAGMA application_id=${APP_ID}; PRAGMA journal_mode=DELETE;`);
+  } finally {
+    v8Edit.close();
+  }
+  const recoveredBad = join(root, 'database', 'recovered-v8.sqlite');
+  const badRun = spawnSync(process.execPath, ['scripts/hosted-recover.mjs', v8BackupPath, recoveredBad], {
+    env: process.env,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  expect(badRun.status).not.toBe(0);
+  expect(badRun.stderr).toContain('v8');
+  const probe = new DatabaseSync(recoveredBad, { readOnly: true });
+  expect(probe.prepare('PRAGMA user_version').get()?.user_version).toBe(8);
+  probe.close();
+});
+
+it('http e identity/route emitem logs JSON estruturados sem PII nem segredos em erros 503', async () => {
+  const { path, config } = setup();
+  const origin = config.origin;
+  initializeHostedDatabase();
+  const userId = randomUUID();
+  const cookie = randomBytes(32).toString('base64url');
+  const now = Date.now();
+  const seed = connect(path, 5000);
+  seed.exec('BEGIN IMMEDIATE');
+  seed
+    .prepare(
+      "INSERT INTO users(id,first_name,last_name,email,verified,country,adult_at,created) VALUES(?,'Ana','Sintética','ana-503@example.invalid',1,'PT',?,?)",
+    )
+    .run(userId, now, now);
+  seed
+    .prepare(
+      "INSERT INTO sessions(id,digest,user_id,scope,created,active,expires,remembered,authenticated) VALUES(?,?,?,'account',?,?,?,0,?)",
+    )
+    .run(randomUUID(), digest(cookie), userId, now, now, now + 3600_000, now);
+  seed.exec('COMMIT');
+  seed.close();
+
+  // Provoca erro de leitura na base (falta da tabela spaces) com sessão válida e host/origin válidos
+  const db = new DatabaseSync(path);
+  db.exec('DROP TABLE spaces');
+  db.close();
+  const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+  const httpRes = await spaceRoute(
+    new NextRequest(`${origin}/api/spaces`, {
+      headers: {
+        host: new URL(origin).host,
+        cookie: `__Host-omeumes=${cookie}`,
+        'x-account': userId,
+      },
+    }),
+    'spaces',
+  );
+  expect(httpRes.status).toBe(503);
+
+  const idDb = new DatabaseSync(path);
+  idDb.exec('DROP TABLE users');
+  idDb.close();
+  const idRes = await identityPost(
+    new NextRequest(`${origin}/api/identity`, {
+      method: 'POST',
+      headers: { host: new URL(origin).host, origin, 'content-type': 'application/json' },
+      body: JSON.stringify({ action: 'forgot', email: 'sigilo@example.invalid' }),
+    }),
+  );
+  expect(idRes.status).toBe(503);
+
+  const logs = errSpy.mock.calls.map((c) => JSON.parse(String(c[0])));
+  expect(logs.some((l) => l.component === 'http' && l.event === 'unhandled_error' && l.status === 503)).toBe(
+    true,
+  );
+  expect(
+    logs.some((l) => l.component === 'identity' && l.event === 'unhandled_error' && l.status === 503),
+  ).toBe(true);
+  expect(errSpy.mock.calls.map((c) => String(c[0])).join('\n')).not.toContain('sigilo@example.invalid');
 });

@@ -223,6 +223,26 @@ try {
     docker(['exec', app.id, 'node', '-e', "console.log(require('node:fs').existsSync('/app/tests'))"]),
     'false',
   );
+  assert.deepEqual(
+    JSON.parse(
+      docker([
+        'exec',
+        app.id,
+        'node',
+        '-e',
+        "console.log(JSON.stringify(require('node:fs').readdirSync('/app/scripts').sort()))",
+      ]),
+    ),
+    [
+      'healthcheck.mjs',
+      'hosted-http.mjs',
+      'hosted-recover.mjs',
+      'hosted.mjs',
+      'instance-lock.mjs',
+      'next.mjs',
+      'windows-auth-key.mjs',
+    ],
+  );
   console.log(
     'Passed: empty hosted init, native modules, readiness, workers, persisted payment, second container and paired recovery.',
   );

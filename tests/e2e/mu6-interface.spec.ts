@@ -35,12 +35,17 @@ for (const width of [390, 1366]) {
       const publicPage = await browser.newPage({ viewport, storageState: { cookies: [], origins: [] } });
       try {
         const samples: Record<string, number> = {};
-        for (const path of ['/', '/privacidade']) {
+        for (const path of ['/', '/privacidade', '/rota-inexistente']) {
           const response = await publicPage.goto(application.url + path);
           expect(response?.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
           expect(response?.headers()['x-content-type-options']).toBe('nosniff');
-          samples[path] = await contrast(publicPage.getByRole('heading', { level: 1 }));
+          if (path !== '/rota-inexistente') {
+            samples[path] = await contrast(publicPage.getByRole('heading', { level: 1 }));
+          }
         }
+        const apiResponse = await publicPage.request.get(application.url + '/api/identity');
+        expect(apiResponse.headers()['content-security-policy']).toContain("default-src 'none'");
+        expect(apiResponse.headers()['content-security-policy']).toContain("frame-ancestors 'none'");
         await openExamples(page);
         samples.mes = await contrast(page.getByRole('heading', { name: 'Mês', exact: true }).first());
         await goToScreen(page, 'Definições');

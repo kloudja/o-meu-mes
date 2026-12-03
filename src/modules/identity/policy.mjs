@@ -36,7 +36,7 @@ export const policy = Object.freeze({
   maintenanceInterval: 60 * minute,
   refresh: 15_000,
   duplicateWarning: 5 * minute,
-  unverifiedRetention: 30 * day,
+  unverifiedRetention: 7 * day,
   operationalRetention: 30 * day,
   auditRetention: 90 * day,
   backupRetention: 30 * day,

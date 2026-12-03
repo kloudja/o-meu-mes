@@ -1,6 +1,7 @@
 import type { NextRequest } from 'next/server';
 import { z } from 'zod';
 import { connect, databasePath } from './storage.mjs';
+import { errorCode, logError } from './log.mjs';
 import { allowTransition } from './transition.mjs';
 import { validSession } from '../modules/identity/account';
 import { rights } from '../modules/privacy/rights';
@@ -205,11 +206,7 @@ export async function spaceRoute(
         if (db.isTransaction) db.exec('ROLLBACK');
         db.close();
       } catch (closeError) {
-        const code =
-          closeError && typeof closeError === 'object' && 'code' in closeError
-            ? String((closeError as { code?: unknown }).code ?? 'CLOSE_ERROR')
-            : 'CLOSE_ERROR';
-        console.error(JSON.stringify({ component: 'http', route, event: 'db_close_error', code }));
+        logError('http', 'db_close_error', { route, code: errorCode(closeError) });
       }
     }
   } catch (e) {
@@ -224,6 +221,7 @@ export async function spaceRoute(
       );
     if (e instanceof DomainError)
       return json({ code: e.code, message: e.message }, e.code === 'CONFLICT' ? 409 : 422);
+    logError('http', 'unhandled_error', { route, status: 503, code: errorCode(e) });
     return json(
       { code: 'STORAGE', message: 'O pedido não pôde ser confirmado. Consulta o estado antes de repetir.' },
       503,

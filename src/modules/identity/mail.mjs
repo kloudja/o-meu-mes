@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { connect } from '../../server/storage.mjs';
+import { errorCode, logError } from '../../server/log.mjs';
 import { assertSynthetic } from '../../server/transition.mjs';
 import { cleanPrivacy, retention } from '../privacy/lifecycle.mjs';
 import { policy } from './policy.mjs';
@@ -105,17 +106,20 @@ export async function deliver(job, config, mail, path) {
       to: [{ email: mail.to }],
       subject: mail.subject,
       textContent: mail.text,
-      headers: { idempotencyKey: job.id },
+      headers: { idempotencyKey: job.idempotencyKey ?? job.id },
     }),
   });
   if (response.status === 201) {
-    const body = await response.json();
-    if (typeof body.messageId === 'string') return { status: 'accepted', providerId: body.messageId };
+    const body = await response.json().catch(() => null);
+    if (typeof body?.messageId === 'string') return { status: 'accepted', providerId: body.messageId };
+    logError('mail', 'brevo_deliver_invalid_response', { status: 201, kind: job.kind });
     return { status: 'deferred' };
   }
   if (response.status === 400 && (await response.json().catch(() => null))?.code === 'duplicate_parameter')
     return { status: 'accepted' };
-  return { status: response.status === 429 || response.status >= 500 ? 'deferred' : 'failed' };
+  const outcome = response.status === 429 || response.status >= 500 ? 'deferred' : 'failed';
+  logError('mail', 'brevo_deliver_http_error', { status: response.status, kind: job.kind, outcome });
+  return { status: outcome };
 }
 
 /** @param {import('node:sqlite').DatabaseSync} db @param {number} now @param {Buffer} [key] */
@@ -198,20 +202,27 @@ export async function dispatchOne(path, config, send = deliver, now = Date.now()
       url.searchParams.set('messageId', report.provider_id);
       url.searchParams.set('event', 'delivered');
       url.searchParams.set('limit', '1');
-      const response = await fetch(url, {
-        headers: { 'api-key': config.apiKey },
-        redirect: 'error',
-        signal: AbortSignal.timeout(policy.transportTimeout),
-      });
-      if (
-        response.ok &&
-        (await response.json()).events?.some(
-          (e) => e.event === 'delivered' && e.messageId === report.provider_id,
-        )
-      ) {
-        db.prepare(
-          "UPDATE mail_jobs SET status='delivered' WHERE id=? AND status='accepted' AND provider_id=?",
-        ).run(report.id, report.provider_id);
+      try {
+        const response = await fetch(url, {
+          headers: { 'api-key': config.apiKey },
+          redirect: 'error',
+          signal: AbortSignal.timeout(policy.transportTimeout),
+        });
+        if (!response.ok) {
+          logError('mail', 'brevo_statistics_http_error', { status: response.status });
+        } else {
+          const body = await response.json();
+          if (
+            Array.isArray(body?.events) &&
+            body.events.some((e) => e?.event === 'delivered' && e?.messageId === report.provider_id)
+          ) {
+            db.prepare(
+              "UPDATE mail_jobs SET status='delivered' WHERE id=? AND status='accepted' AND provider_id=?",
+            ).run(report.id, report.provider_id);
+          }
+        }
+      } catch (error) {
+        logError('mail', 'brevo_statistics_error', { code: errorCode(error) });
       }
       return true;
     }
@@ -243,6 +254,12 @@ export async function dispatchOne(path, config, send = deliver, now = Date.now()
     const data = JSON.parse(unseal(config.key, 'mail:' + job.id, job.payload));
     if (job.challenge) {
       const challenge = db.prepare('SELECT expires FROM challenges WHERE id=?').get(job.challenge);
+      if (!challenge) {
+        db.prepare("UPDATE mail_jobs SET status='failed',payload=NULL WHERE id=?").run(job.id);
+        db.exec('COMMIT');
+        logError('mail', 'challenge_missing', { kind: job.kind });
+        return true;
+      }
       if (challenge.expires <= now) {
         data.token = opaque();
         db.prepare('UPDATE challenges SET digest=?,expires=? WHERE id=?').run(
@@ -252,6 +269,9 @@ export async function dispatchOne(path, config, send = deliver, now = Date.now()
         );
       }
     }
+    const idempotencyKey = data.token
+      ? `${job.id}-${digest(job.id + ':' + data.token).slice(0, 16)}`
+      : job.id;
     db.prepare(
       `UPDATE mail_jobs SET status='sending',attempts=attempts+1,available=?,payload=? WHERE id=?`,
     ).run(now + policy.lease, seal(config.key, 'mail:' + job.id, JSON.stringify(data)), job.id);
@@ -270,12 +290,16 @@ export async function dispatchOne(path, config, send = deliver, now = Date.now()
     db.exec('COMMIT');
     let outcome;
     try {
-      outcome = await send(job, config, message(job, config, data), path);
-    } catch {
+      outcome = await send({ ...job, idempotencyKey }, config, message(job, config, data), path);
+    } catch (error) {
+      logError('mail', 'deliver_error', { kind: job.kind, code: errorCode(error) });
       outcome = { status: 'deferred' };
     }
     const retry = outcome.status === 'deferred' && job.attempts + 1 < policy.maxDeliveries;
     const status = outcome.status === 'deferred' && !retry ? 'failed' : outcome.status;
+    if (status === 'failed') {
+      logError('mail', 'job_failed', { kind: job.kind });
+    }
     db.prepare(`UPDATE mail_jobs SET status=?,available=?,provider_id=?,payload=CASE WHEN ? THEN payload ELSE NULL END
       WHERE id=? AND status='sending' AND attempts=?`).run(
       status,

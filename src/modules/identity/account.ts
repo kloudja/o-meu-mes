@@ -430,7 +430,27 @@ function apply(
     case 'register': {
       const invitation = input.invite ? registrationInvite(db, config, input.email, input.invite, now) : null;
       const hashValue = prepared.newHash!;
-      if (!byEmail(db, input.email)) {
+      const existing = byEmail(db, input.email);
+      const canReplaceUnverified =
+        !!existing &&
+        !existing.verified &&
+        existing.lifecycle === 'Active' &&
+        !db
+          .prepare("SELECT 1 FROM challenges WHERE user_id=? AND kind='verify' AND expires>?")
+          .get(existing.id, now) &&
+        !recentlyQueued(db, 'verify', existing.id, now) &&
+        !db.prepare('SELECT 1 FROM memberships WHERE user_id=?').get(existing.id) &&
+        !db.prepare('SELECT 1 FROM spaces WHERE owner_id=?').get(existing.id) &&
+        !db.prepare('SELECT 1 FROM space_creations WHERE creator_id=?').get(existing.id) &&
+        !db
+          .prepare('SELECT 1 FROM privacy_cases WHERE subject=? OR handler=?')
+          .get(existing.id, existing.id) &&
+        !db.prepare('SELECT 1 FROM privacy_notices WHERE user_id=?').get(existing.id) &&
+        !db.prepare('SELECT 1 FROM export_grants WHERE owner=?').get(existing.id);
+      if (canReplaceUnverified) {
+        db.prepare('DELETE FROM users WHERE id=?').run(existing.id);
+      }
+      if (!existing || canReplaceUnverified) {
         const id = randomUUID();
         db.prepare(
           'INSERT INTO users(id,first_name,last_name,email,country,adult_at,created) VALUES(?,?,?,?,?,?,?)',
@@ -623,12 +643,18 @@ function apply(
       if (!space || (space.delete_due !== null && Number(space.delete_due) <= now))
         deny('Espaço indisponível.');
       if (input.action === 'cancelProposal') {
-        const r = db
-          .prepare(
-            "UPDATE ownership_transfers SET status='cancelled',closed=? WHERE space_id=? AND proposer=? AND status='pending'",
-          )
-          .run(now, input.spaceId, user.id);
-        if (!r.changes) deny('A proposta já não está pendente.');
+        const r = input.transferId
+          ? db
+              .prepare(
+                "UPDATE ownership_transfers SET status='cancelled',closed=? WHERE id=? AND space_id=? AND proposer=? AND status='pending' AND expires>?",
+              )
+              .run(now, input.transferId, input.spaceId, user.id, now)
+          : db
+              .prepare(
+                "UPDATE ownership_transfers SET status='cancelled',closed=? WHERE space_id=? AND proposer=? AND status='pending' AND expires>?",
+              )
+              .run(now, input.spaceId, user.id, now);
+        if (!r.changes) deny('A proposta já não está pendente.', 409);
         return { message: 'Proposta cancelada.' };
       }
       const cancel = input.action === 'cancelDeletion';

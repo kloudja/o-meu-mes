@@ -3,7 +3,10 @@ export async function sharingRequest<T>(
   space: string | null,
   input?: Record<string, unknown>,
 ) {
-  const route = input?.action === 'proposeTransfer' ? '/api/identity' : '/api/sharing';
+  const route =
+    input?.action === 'proposeTransfer' || input?.action === 'cancelProposal'
+      ? '/api/identity'
+      : '/api/sharing';
   const res = await fetch(
     route + (space && route === '/api/sharing' ? '?spaceId=' + encodeURIComponent(space) : ''),
     {

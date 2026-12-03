@@ -12,7 +12,7 @@ export function retention(env = process.env) {
     operations: days('OPERATIONS', 30),
     audit: days('AUDIT', 90),
     backups: days('BACKUPS', 30),
-    unverified: days('UNVERIFIED', 30),
+    unverified: days('UNVERIFIED', 7),
   };
 }
 export function notifyMembers(db, space, message, now) {

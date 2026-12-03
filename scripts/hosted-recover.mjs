@@ -1,7 +1,9 @@
 // Explicit recovery only, with both app and background jobs stopped.
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { hostedSettings } from '../src/server/hosted-config.mjs';
-import { connect, migrate } from '../src/server/storage.mjs';
+import { connect } from '../src/server/storage.mjs';
+import { allowTransition, currentSchema } from '../src/server/transition.mjs';
 import { restoreBackup } from '../src/server/local-files.mjs';
 import { reconcile } from '../src/server/recovery-registry.mjs';
 import { checkHostedDatabase } from '../src/server/hosted-database.mjs';
@@ -20,8 +22,26 @@ try {
   await restoreBackup(source, destination, path);
   recoveryLock = lockDatabase(destination);
   process.env.OMEUMES_DB_PATH = destination;
-  migrate(destination);
-  const db = connect(destination);
+  const probe = new DatabaseSync(destination, { readOnly: true });
+  let backupVersion;
+  try {
+    backupVersion = probe.prepare('PRAGMA user_version').get().user_version;
+  } finally {
+    probe.close();
+  }
+  if (backupVersion !== currentSchema) {
+    throw new Error(
+      `O backup usa o esquema v${backupVersion} e esta imagem espera v${currentSchema}. Executa primeiro a reconciliação com a imagem v${backupVersion} antes de migrar.`,
+    );
+  }
+  allowTransition(destination);
+  const walInit = new DatabaseSync(destination, { timeout: 5000 });
+  try {
+    walInit.exec('PRAGMA journal_mode=WAL;');
+  } finally {
+    walInit.close();
+  }
+  const db = connect(destination, 5000);
   try {
     reconcile(db, destination, config.key);
   } finally {

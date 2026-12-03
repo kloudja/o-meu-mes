@@ -1,7 +1,11 @@
+import { headers } from 'next/headers';
+import { notFound } from 'next/navigation';
 import '@/modules/identity/ui/identity.css';
+import { applicationAccess } from '@/server/access';
 
 export const dynamic = 'force-dynamic';
-export default function PrivacyNotice() {
+export default async function PrivacyNotice() {
+  if (!applicationAccess(await headers())) notFound();
   const configured = process.env.OMEUMES_RIGHTS_CONTACT;
   const contact = configured && /^[^\s@?&#]+@[^\s@?&#]+\.[^\s@?&#]+$/.test(configured) ? configured : null;
   return (

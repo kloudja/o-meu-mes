@@ -924,13 +924,29 @@ it('MU4 A16/A31: só um proprietário durante corridas com saída, remoção e e
       await problem(await acceptCode(0, carla, other.code), 'INVITE', 422);
       await problem(await sharing(0, ana, scope, { action: 'remove', memberId: carla.id }), 'ACCESS', 403);
       expect(membership(scope, ana)?.role).toBe('editor');
+    } else if (action === 'cancelTransfer') {
+      expect((await sharing(0, ana, scope, { action: 'cancelTransfer', id: transferId })).status).toBe(422);
+      expect(
+        (
+          await processes[0].request(ana, '/api/identity', {
+            action: 'cancelProposal',
+            spaceId: scope,
+            password: 'incorreta',
+          })
+        ).status,
+      ).toBe(403);
+      await ok(
+        await processes[0].request(ana, '/api/identity', {
+          action: 'cancelProposal',
+          spaceId: scope,
+          password,
+        }),
+      );
+      await problem(await acceptTransfer(), 'ACCESS', 409);
     } else {
       if (action === 'expire')
         db.prepare('UPDATE ownership_transfers SET created=1,expires=2 WHERE id=?').run(transferId);
-      else
-        await ok(
-          await sharing(0, action === 'declineTransfer' ? bruno : ana, scope, { action, id: transferId }),
-        );
+      else await ok(await sharing(0, bruno, scope, { action, id: transferId }));
       await problem(await acceptTransfer(), 'ACCESS', 409);
     }
     const owner = transferred ? bruno.id : ana.id;

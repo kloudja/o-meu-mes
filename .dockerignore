@@ -9,10 +9,12 @@
 !src/
 !src/**
 !scripts/
+scripts/**
 !scripts/next.mjs
 !scripts/windows-auth-key.mjs
 !scripts/instance-lock.mjs
 !scripts/hosted.mjs
+!scripts/hosted-http.mjs
 !scripts/hosted-recover.mjs
 !scripts/healthcheck.mjs
 !public/

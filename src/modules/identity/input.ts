@@ -46,7 +46,7 @@ export const identityInput = z.discriminatedUnion('action', [
   action('closeAccount', proof),
   action('deleteSpace', { ...proof, spaceId: z.uuid() }),
   action('cancelDeletion', { ...proof, spaceId: z.uuid() }),
-  action('cancelProposal', { ...proof, spaceId: z.uuid() }),
+  action('cancelProposal', { ...proof, spaceId: z.uuid(), transferId: z.uuid().optional() }),
   action('proposeTransfer', { ...proof, spaceId: z.uuid(), memberId: z.uuid() }),
   action('logout', {}),
   action('activity', {}),

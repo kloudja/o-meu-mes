@@ -1,5 +1,6 @@
 import { policy } from '../modules/identity/policy.mjs';
 import { dispatchOne } from '../modules/identity/mail.mjs';
+import { errorCode, logError } from './log.mjs';
 import { rotateBackups } from './rotate-backups.mjs';
 
 export function startBackgroundJobs(path, config) {
@@ -18,8 +19,8 @@ export function startBackgroundJobs(path, config) {
           nextCleanup = now + policy.maintenanceInterval;
         }
         lastSuccess = Date.now();
-      } catch {
-        console.error('Fila de comunicações temporariamente indisponível.');
+      } catch (error) {
+        logError('background-jobs', 'tick_error', { code: errorCode(error) });
       } finally {
         working = undefined;
       }

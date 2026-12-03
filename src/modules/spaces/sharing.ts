@@ -22,7 +22,7 @@ export const sharingInput = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('role'), memberId: id, role: roles }),
   z.strictObject({ action: z.literal('remove'), memberId: id }),
   z.strictObject({ action: z.literal('leave') }),
-  z.strictObject({ action: z.enum(['acceptTransfer', 'declineTransfer', 'cancelTransfer']), id }),
+  z.strictObject({ action: z.enum(['acceptTransfer', 'declineTransfer']), id }),
 ]);
 type SharingInput = z.infer<typeof sharingInput>;
 type Invitation = {
@@ -223,23 +223,14 @@ export function changeSharing(
   const role = spaceRole(db, user, space);
   if (db.prepare('SELECT 1 FROM spaces WHERE id=? AND delete_due IS NOT NULL').get(space))
     throw unavailable();
-  if (
-    input.action === 'acceptTransfer' ||
-    input.action === 'declineTransfer' ||
-    input.action === 'cancelTransfer'
-  ) {
+  if (input.action === 'acceptTransfer' || input.action === 'declineTransfer') {
     const proposal = db
       .prepare(`SELECT id,proposer,recipient,expires,status FROM ownership_transfers
       WHERE id=? AND space_id=?`)
       .get(input.id, space) as Transfer | undefined;
-    const cancelling = input.action === 'cancelTransfer';
-    if (
-      !proposal ||
-      (cancelling ? role !== 'owner' || proposal.proposer !== user : proposal.recipient !== user)
-    )
-      throw transferUnavailable();
+    if (!proposal || proposal.recipient !== user) throw transferUnavailable();
     const accepted = input.action === 'acceptTransfer';
-    const status = accepted ? 'accepted' : cancelling ? 'cancelled' : 'declined';
+    const status = accepted ? 'accepted' : 'declined';
     if (proposal.status === status && (!accepted || role === 'owner')) return {};
     if (proposal.status !== 'pending' || proposal.expires <= now) throw transferUnavailable();
     const currentOwner = db.prepare('SELECT owner_id FROM spaces WHERE id=?').get(space)?.owner_id;

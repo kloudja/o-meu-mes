@@ -194,7 +194,7 @@ it('MU6 manutenção horária retoma após uma falha de armazenamento e limpa s�
       "CREATE TRIGGER mu6_stop_cleanup BEFORE UPDATE OF last_cleanup ON privacy_control BEGIN SELECT RAISE(ABORT,'indisponibilidade sintética'); END;",
     );
     child.send(next);
-    await expect.poll(() => error, { timeout: 7000 }).toContain('temporariamente indisponível');
+    await expect.poll(() => error, { timeout: 7000 }).toContain('"event":"tick_error"');
     expect(lastCleanup()).toBe(start);
     expect(ids()).toHaveLength(2);
     db.exec('DROP TRIGGER mu6_stop_cleanup');
