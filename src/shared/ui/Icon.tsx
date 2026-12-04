@@ -37,6 +37,12 @@ export function Icon({ name, size = 20 }: { name: string; size?: number }) {
         <path d="M9 8h6m-6 4h6m-6 4h4" />
       </>
     ),
+    plan: (
+      <>
+        <path d="M9 6h11M9 12h11M9 18h11" />
+        <path d="m4 6 1.5 1.5L7.5 5M4 12l1.5 1.5L7.5 11M4 18l1.5 1.5L7.5 17" />
+      </>
+    ),
     settings: (
       <>
         <path d="m12 3 2 3 4-1 1 4 3 3-3 2-1 5-4-1-2 3-2-3-4 1-1-5-3-2 3-3 1-4 4 1Z" />

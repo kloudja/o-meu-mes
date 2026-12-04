@@ -34,8 +34,8 @@ export function DuplicateReview({ notice, busy, onConfirm, onClose, refresh }: {
         </div>
       </div>
       <div className="dialog-footer">
-        <button className="button" disabled={busy} onClick={onClose}>Voltar ao registo</button>
-        <button className="button primary" disabled={busy || !!refresh} onClick={onConfirm}>Registar como operação diferente</button>
+        <button type="button" className="button" disabled={busy} onClick={onClose}>Voltar ao registo</button>
+        <button type="button" className="button primary" disabled={busy || !!refresh} onClick={onConfirm}>Registar como operação diferente</button>
       </div>
     </Dialog>
   );

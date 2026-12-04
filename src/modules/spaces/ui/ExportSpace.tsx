@@ -1,13 +1,14 @@
 'use client';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { readJsonSafe } from '@/shared/http';
+
 export function ExportSpace({ space, account }: { space: string; account: string }) {
-  const [status, setStatus] = useState(''),
-    [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
   const pending = useRef<AbortController | null>(null);
   useLayoutEffect(() => {
     setBusy(false);
-    setStatus('');
+    setStatus(null);
     return () => {
       pending.current?.abort();
       pending.current = null;
@@ -18,7 +19,7 @@ export function ExportSpace({ space, account }: { space: string; account: string
     const controller = new AbortController();
     pending.current = controller;
     setBusy(true);
-    setStatus('');
+    setStatus(null);
     try {
       const send = async (body: unknown) => {
         const r = await fetch('/api/export?spaceId=' + encodeURIComponent(space), {
@@ -43,9 +44,9 @@ export function ExportSpace({ space, account }: { space: string; account: string
       a.download = 'o-meu-mes-espaco.json';
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-      setStatus('Exportação preparada para guardar.');
+      setStatus({ text: 'Exportação preparada para guardar.' });
     } catch (e) {
-      if (!controller.signal.aborted) setStatus((e as Error).message);
+      if (!controller.signal.aborted) setStatus({ text: (e as Error).message, error: true });
     } finally {
       if (pending.current === controller) {
         pending.current = null;
@@ -57,10 +58,14 @@ export function ExportSpace({ space, account }: { space: string; account: string
     <details className="privacy-export">
       <summary>Exportação do espaço</summary>
       <p>O ficheiro JSON inclui os meses e os movimentos deste espaço. Guarda-o num local privado.</p>
-      <button className="button" disabled={busy} onClick={() => void run()}>
+      <button type="button" className="button" disabled={busy} onClick={() => void run()}>
         Guardar ficheiro JSON
       </button>
-      {status && <p role="status">{status}</p>}
+      {status && (
+        <p role={status.error ? 'alert' : 'status'} className={status.error ? 'inline-error' : undefined}>
+          {status.text}
+        </p>
+      )}
     </details>
   );
 }

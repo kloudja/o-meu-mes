@@ -147,6 +147,7 @@ export function MonthOverview({
                 <div className="metric-heading">
                   <h2 className="metric-title">{label}</h2>
                   <button
+                    type="button"
                     className="icon-button metric-arrow"
                     aria-label={destination}
                     title={destination}
@@ -176,6 +177,7 @@ export function MonthOverview({
                 )}
                 {key && (
                   <button
+                    type="button"
                     className="text-button metric-toggle"
                     aria-label={`${expanded ? 'Ocultar' : 'Ver'} detalhe: ${label}`}
                     aria-expanded={expanded}
@@ -200,7 +202,7 @@ export function MonthOverview({
                       <p>
                         {balancesKnown.length} de {monthAccounts.length} contas com saldo conhecido.
                       </p>
-                      <dl>
+                      <dl className="kv-list">
                         {monthAccounts.map(({ account, current }) => (
                           <div key={account.id}>
                             <dt>{account.name}</dt>
@@ -212,7 +214,7 @@ export function MonthOverview({
                   ) : key === 'savings' ? (
                     savingCommitments.length ? (
                       <>
-                        <dl>
+                        <dl className="kv-list">
                           {savingCommitments.map(({ line, amount }) => (
                             <div key={line.id}>
                               <dt>{line.name}</dt>
@@ -222,6 +224,7 @@ export function MonthOverview({
                         </dl>
                         {hasInvestment && (
                           <button
+                            type="button"
                             className="text-button metric-toggle"
                             onClick={() => showPendingPlan('investment')}
                           >
@@ -246,7 +249,7 @@ export function MonthOverview({
                       {Array.from(expenseGroups, ([source, rows]) => (
                         <div key={source}>
                           <h3>{source ? sourceName(source) : 'Origem por apurar'}</h3>
-                          <dl>
+                          <dl className="kv-list">
                             {rows.map(({ line, amount }) => (
                               <div key={line.id}>
                                 <dt>{line.name}</dt>
@@ -294,7 +297,7 @@ export function MonthOverview({
                 style={{ '--account-accent': accountColor(account.color) } as CSSProperties}
               >
                 <h3>{account.name}</h3>
-                <dl>
+                <dl className="kv-list">
                   {[
                     { label: 'Atual', amount: current },
                     { label: 'Previsto', amount: forecast },
@@ -312,7 +315,7 @@ export function MonthOverview({
               </article>
             ))}
           </div>
-          <button className="text-button panel-link" onClick={() => navigate('accounts')}>
+          <button type="button" className="text-button panel-link" onClick={() => navigate('accounts')}>
             Ver contas
             <Icon name="arrow" size={16} />
           </button>
@@ -347,7 +350,12 @@ export function MonthOverview({
             <small>Referência para comparar com o plano atual.</small>
           </span>
         </div>
-        <button className="text-button" disabled={disabled || !!m.snapshot} onClick={onSnapshot}>
+        <button
+          type="button"
+          className="text-button"
+          disabled={disabled || !!m.snapshot}
+          onClick={onSnapshot}
+        >
           {m.snapshot ? 'Referência preservada' : 'Guardar plano inicial'}
         </button>
       </div>

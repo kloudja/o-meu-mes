@@ -58,7 +58,7 @@ export function MovementFilters({value,onApply,base=false,accounts,categories,ha
   const apply=(next:MovementView)=>{onApply(next);close();};
   return <>
     <button className="button filter-button" type="button" aria-haspopup="dialog" onClick={()=>{setDraft(value);setPendingChoice({account:false,category:false});setChoiceErrors({});}}>
-      <Icon name="filter" size={16}/>Filtros{count>0&&<span className="pill" aria-label={count===1?'1 opção ativa':`${count} opções ativas`}>{count}</span>}
+      <Icon name="filter" size={16}/>Filtros{count>0&&<span className="pill"><span aria-hidden="true">{count}</span><span className="sr-only">{count===1?' (1 opção ativa)':` (${count} opções ativas)`}</span></span>}
     </button>
     {draft&&<Dialog title="Filtros de movimentos" eyebrow="VISTA DA LISTA" onClose={close}>
       <form noValidate onSubmit={e=>{

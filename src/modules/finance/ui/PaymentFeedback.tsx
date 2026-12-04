@@ -38,7 +38,7 @@ export function PaymentFeedback({
       }}
     >
       <p>{text}</p>
-      <button className="text-button" onClick={onView}>
+      <button type="button" className="text-button" onClick={onView}>
         Ver registo
       </button>
     </div>

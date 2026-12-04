@@ -12,7 +12,7 @@ test('a compra noutra conta atualiza o painel e a sugestão de transferência',a
   await expect(page.locator('.app-shell')).toHaveAttribute('data-ready','true');
   await goToScreen(page,'Definições');
   const bank=page.locator('.catalog-row').filter({hasText:'BankInter A'});
-  await bank.getByRole('button',{name:'Desativar',exact:true}).click();
+  await bank.getByRole('button',{name:'Desativar BankInter A',exact:true}).click();
   await goToScreen(page,'Mês');
   const accounts=page.getByRole('region',{name:'Saldos atuais e previstos'});
   await expect(accounts).not.toContainText('BankInter A');

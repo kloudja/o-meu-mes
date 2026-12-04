@@ -172,7 +172,7 @@ export function MonthField({
               >
                 <span className="calendar-previous"><Icon name="chevron" size={15} /></span>
               </button>
-              <h3 id={`${id}-year`} aria-live="polite">{Math.floor(cursor / 12) + 1}</h3>
+              <h2 id={`${id}-year`} aria-live="polite">{Math.floor(cursor / 12) + 1}</h2>
               <button
                 type="button"
                 className="icon-button"

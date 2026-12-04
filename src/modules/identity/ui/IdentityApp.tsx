@@ -233,7 +233,7 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
     setScreen(action === 'enroll' ? 'activate' : resume ? 'email' : 'home');
   }
   const button = (text: string, action: () => void, style = 'button') => (
-    <button className={style} disabled={busy} onClick={action}>
+    <button type="button" className={style} disabled={busy} onClick={action}>
       {text}
     </button>
   );
@@ -250,6 +250,9 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
   const publicForm = ['verify', 'reset', 'confirmEmail'].includes(current);
   return (
     <div className="auth-shell" onKeyDown={activity} onPointerDown={activity}>
+      <a className="skip-link" href="#main">
+        Saltar para o conteúdo
+      </a>
       <header className="auth-header">
         <div className="auth-brand">
           <img src="/icon.svg" width="38" height="38" alt="" />O meu mês
@@ -265,7 +268,7 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
           )}
         {account && button('Terminar sessão', () => void submit('logout'), 'text-button')}
       </header>
-      <main className={'auth-main' + (current === 'home' ? ' account-main' : '')}>
+      <main id="main" tabIndex={-1} className={'auth-main' + (current === 'home' ? ' account-main' : '')}>
         {message && (
           <p className={failure ? 'form-error' : 'auth-feedback'} role={failure ? 'alert' : 'status'}>
             {message}
@@ -428,7 +431,13 @@ export function IdentityApp({ workspace, clearWorkspace, invitations }: Identity
                     <div className="auth-actions">
                       {(['password', 'email', account.mfa ? 'disable' : 'enroll', 'codes'] as const).map(
                         (mode) => (
-                          <button className="button" key={mode} onClick={() => go(mode)} disabled={busy}>
+                          <button
+                            type="button"
+                            className="button"
+                            key={mode}
+                            onClick={() => go(mode)}
+                            disabled={busy}
+                          >
                             {forms[mode]}
                           </button>
                         ),

@@ -48,8 +48,8 @@ export function RightsPanel({ account }: { account: Account }) {
     cases: Ticket[];
     notices: { message: string; at: number }[];
   } | null>(null);
-  const [status, setStatus] = useState(''),
-    [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
   async function refresh() {
     const result = await api('privacy', account.id);
     setData(
@@ -62,7 +62,7 @@ export function RightsPanel({ account }: { account: Account }) {
     );
   }
   useEffect(() => {
-    void refresh().catch((e) => setStatus(e.message));
+    void refresh().catch((e) => setStatus({ text: (e as Error).message, error: true }));
   }, [account.id]);
   async function send(form: HTMLFormElement, id?: string) {
     if (busy) return;
@@ -87,9 +87,9 @@ export function RightsPanel({ account }: { account: Account }) {
       const r = await api('privacy', account.id, body);
       await refresh();
       form.reset();
-      setStatus(typeof r.message === 'string' ? r.message : '');
+      setStatus(typeof r.message === 'string' && r.message ? { text: r.message } : null);
     } catch (e) {
-      setStatus((e as Error).message);
+      setStatus({ text: (e as Error).message, error: true });
     } finally {
       setBusy(false);
     }
@@ -119,7 +119,7 @@ export function RightsPanel({ account }: { account: Account }) {
               placeholder="Indica o que pretendes e onde se encontra o dado. Evita incluir informação de terceiros."
             />
           </label>
-          <button className="button primary" disabled={busy}>
+          <button type="submit" className="button primary" disabled={busy}>
             Apresentar pedido privado
           </button>
         </form>
@@ -129,9 +129,17 @@ export function RightsPanel({ account }: { account: Account }) {
           abertura.
         </p>
       ) : null}
-      {status && <p role="status">{status}</p>}
+      {status && (
+        <p role={status.error ? 'alert' : 'status'} className={status.error ? 'form-error' : undefined}>
+          {status.text}
+        </p>
+      )}
       <h3>Pedidos e respostas</h3>
-      <button className="text-button" onClick={() => void refresh().catch((e) => setStatus(e.message))}>
+      <button
+        type="button"
+        className="text-button"
+        onClick={() => void refresh().catch((e) => setStatus({ text: (e as Error).message, error: true }))}
+      >
         Atualizar pedidos
       </button>
       {!data ? (
@@ -164,7 +172,7 @@ export function RightsPanel({ account }: { account: Account }) {
                   Esclarecimento
                   <textarea name="text" required maxLength={2000} />
                 </label>
-                <button className="button" disabled={busy}>
+                <button type="submit" className="button" disabled={busy}>
                   Acrescentar esclarecimento
                 </button>
               </form>
@@ -204,7 +212,7 @@ function OperatorForm({
     >
       <label>
         Tratamento
-        <select name="action" value={current} onChange={(e) => act(e.target.value)}>
+        <select className="select" name="action" value={current} onChange={(e) => act(e.target.value)}>
           {(closed
             ? [['hold', 'Conservar prova por prazo definido']]
             : [
@@ -230,7 +238,7 @@ function OperatorForm({
         <>
           <label>
             Decisão
-            <select name="decision">
+            <select className="select" name="decision">
               <option value="granted">Deferimento</option>
               <option value="partial">Deferimento parcial</option>
               <option value="refused">Recusa</option>
@@ -260,7 +268,7 @@ function OperatorForm({
           <textarea name="reason" required />
         </label>
       )}
-      <button className="button" disabled={busy}>
+      <button type="submit" className="button" disabled={busy}>
         Confirmar tratamento
       </button>
     </form>
@@ -271,10 +279,10 @@ export function ClosurePanel({ account, submit }: { account: Account; submit: Su
   const [spaces, setSpaces] = useState<Space[] | null>(null),
     [open, setOpen] = useState(restricted),
     [busy, setBusy] = useState(false),
-    [status, setStatus] = useState('');
+    [status, setStatus] = useState<{ text: string; error?: boolean } | null>(null);
   const refresh = async () => setSpaces((await api('closure', account.id)).spaces as Space[]);
   useEffect(() => {
-    if (open) void refresh().catch((e) => setStatus(e.message));
+    if (open) void refresh().catch((e) => setStatus({ text: (e as Error).message, error: true }));
   }, [open, account.id]);
   async function perform(form: HTMLFormElement, space?: Space) {
     if (busy) return;
@@ -284,13 +292,13 @@ export function ClosurePanel({ account, submit }: { account: Account; submit: Su
     setBusy(true);
     try {
       const result = await submit(String(action), { ...values, ...(space ? { spaceId: space.id } : {}) });
-      setStatus(result.message || 'Revê os campos indicados.');
+      setStatus({ text: result.message || 'Revê os campos indicados.', error: !result.ok });
       if (result.ok) {
         form.reset();
         await refresh();
       }
     } catch (e) {
-      setStatus((e as Error).message);
+      setStatus({ text: (e as Error).message, error: true });
     } finally {
       setBusy(false);
     }
@@ -299,7 +307,7 @@ export function ClosurePanel({ account, submit }: { account: Account; submit: Su
     <section className="auth-card privacy-panel">
       <h2>{restricted ? 'Conta em encerramento' : 'Espaços e encerramento'}</h2>
       {!open ? (
-        <button className="text-button" onClick={() => setOpen(true)}>
+        <button type="button" className="text-button" onClick={() => setOpen(true)}>
           Gerir eliminação e encerramento
         </button>
       ) : (
@@ -341,14 +349,24 @@ export function ClosurePanel({ account, submit }: { account: Account; submit: Su
               >
                 <input type="hidden" name="action" value="closeAccount" />
                 <Proof mfa={account.mfa} />
-                <button className="button" disabled={busy}>
+                <button type="submit" className="button" disabled={busy}>
                   Confirmar encerramento da conta
                 </button>
               </form>
             </details>
           )}
-          {status && <p role="status">{status}</p>}
-          <button className="text-button" onClick={() => void refresh().catch((e) => setStatus(e.message))}>
+          {status && (
+            <p role={status.error ? 'alert' : 'status'} className={status.error ? 'form-error' : undefined}>
+              {status.text}
+            </p>
+          )}
+          <button
+            type="button"
+            className="text-button"
+            onClick={() =>
+              void refresh().catch((e) => setStatus({ text: (e as Error).message, error: true }))
+            }
+          >
             Atualizar estado dos espaços
           </button>
         </>
@@ -432,7 +450,7 @@ function SpaceChoice({
       >
         <label>
           Ação no espaço
-          <select name="action" value={action} onChange={(e) => setChoice(e.target.value)}>
+          <select className="select" name="action" value={action} onChange={(e) => setChoice(e.target.value)}>
             {s.delete_due ? (
               <option value="cancelDeletion">Cancelar eliminação</option>
             ) : (
@@ -449,7 +467,7 @@ function SpaceChoice({
         {action === 'proposeTransfer' ? (
           <label>
             Novo proprietário
-            <select name="memberId">
+            <select className="select" name="memberId">
               {s.members.map((m) => (
                 <option value={m.id} key={m.id}>
                   {m.name}
@@ -466,7 +484,7 @@ function SpaceChoice({
           <p>Só leitura até {new Date(s.delete_due).toLocaleString('pt-PT')}. Cancelar retoma a escrita.</p>
         ) : null}
         <Proof mfa={account.mfa} />
-        <button className="button" disabled={busy}>
+        <button type="submit" className="button" disabled={busy}>
           {action === 'cancelDeletion' ? 'Confirmar cancelamento' : 'Confirmar ação no espaço'}
         </button>
       </form>

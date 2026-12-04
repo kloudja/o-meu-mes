@@ -6,7 +6,12 @@ import type { Action } from '../../src/modules/finance/domain/engine';
 import type { State } from '../../src/modules/finance/domain/model';
 
 const dialog=(page:Page)=>page.getByRole('dialog');
-const nav=(page:Page,name:string)=>page.getByRole('navigation').getByRole('button',{name,exact:true});
+const nav = (page: Page, name: string) => {
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return page.getByRole('navigation').getByRole('button', {
+    name: new RegExp(`^${escaped}(?:,\\s+\\d+\\s+lembretes? por rever)?$`),
+  });
+};
 const newMonth=(page:Page)=>page.getByRole('button',{name:'Novo mês',exact:true});
 const confirm=(page:Page)=>dialog(page).getByRole('button',{name:'Confirmar',exact:true});
 const longName='Manutenção anual e assistência técnica da habitação de exemplo';

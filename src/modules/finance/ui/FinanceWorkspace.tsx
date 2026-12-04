@@ -28,7 +28,7 @@ import { validPeriod, validDate, validName, sum } from '@/modules/finance/domain
 import { accountFunding, reserveFunding } from '@/modules/finance/domain/funding';
 
 import { navigation, type Screen, screenDescriptions, baseKinds, kindLabel, monthKindLabel, monthKindTotal, createLabel, noAccounts } from '../i18n/pt-PT';
-import { accountColor, accountColors, isLongAmount } from './amount-display';
+import { accountColor, accountColorPalette, isLongAmount, isReadableAccountColor } from './amount-display';
 import { PaymentFeedback } from './PaymentFeedback';
 import { MonthOverview } from './MonthOverview';
 import { MovementHistory, HistoryDisclosure } from './MovementHistory';
@@ -43,7 +43,7 @@ const totalEffect=(adjustment:number)=>adjustment===0?'Sem alteração ao saldo'
 type PaymentReceipt={period:string;lineId:string;eventId:string};
 type RemainderSaving={reserve:Reserve;amount:number;source:string;date:string;lineId:string};
 type Store=ReturnType<typeof usePersistentStore>&{state:State};
-export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{store:Store;space:string;memory:FinanceMemory;readOnly:boolean;shared:boolean;sharing:React.ReactNode}){
+export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spaceControls,notices}:{store:Store;space:string;memory:FinanceMemory;readOnly:boolean;shared:boolean;sharing:React.ReactNode;spaceControls?:React.ReactNode;notices?:React.ReactNode}){
   const {state:s,dispatch,busy,uncertain}=store;
   const restored=!readOnly&&memory.draft?.space===space && memory.draft.period===s.selected?memory.draft:undefined;
   const [ready,setReady]=useState(false);
@@ -320,8 +320,9 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
     if(kind==='account'){
       const account=s.accounts.find(a=>a.id===options.id);
       const usedColors=new Set(s.accounts.map(a=>accountColor(a.color).toLowerCase()));
-      const palette=Object.values(accountColors);
-      const color=account?accountColor(account.color):palette.find(color=>!usedColors.has(color))??palette[s.accounts.length%palette.length];
+      const palette=accountColorPalette.map(item=>item.hex);
+      const resolvedExisting=account?accountColor(account.color):'';
+      const color=resolvedExisting&&isReadableAccountColor(resolvedExisting)?resolvedExisting:palette.find(c=>!usedColors.has(c))??palette[s.accounts.length%palette.length];
       v={...v,name:account?.name??'',restricted:account?.restricted?'true':'false',color};
     }
     if(kind==='category'&&options.id)v.name=s.categories.find(c=>c.id===options.id)!.name;
@@ -510,8 +511,10 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
         const name=value('name').trim();
         validName(name);
         if(s.accounts.some(a=>a.id!==id&&a.name.trim().toLocaleLowerCase('pt-PT')===name.toLocaleLowerCase('pt-PT')))throw new DomainError('NAME','Já existe uma conta com esse nome.');
+        const color=value('color');
+        if(!isReadableAccountColor(color))throw new DomainError('COLOR','Escolha uma cor de identificação legível.');
         const account=s.accounts.find(a=>a.id===id);
-        action={type:'account',account:{...account,id,name,color:value('color'),restricted:value('restricted')==='true'}};
+        action={type:'account',account:{...account,id,name,color,restricted:value('restricted')==='true'}};
         break;
       }
       case 'deleteAccount':action={type:'deleteAccount',id};feedback='Conta eliminada.';break;
@@ -600,20 +603,20 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
     const visible=items.filter(item=>matchesText(item.name,catalogSearch)).sort((a,b)=>compareNames(a.name,b.name));
     const disabled=writeBlocked;
     return <section className={isAccount?'panel':'panel categories-catalog'} aria-label={`Catálogo de ${label}`}>
-      {isAccount&&<div className="section-top"><h2>Contas</h2><button className="text-button" disabled={disabled} onClick={()=>open(type)}><Icon name="plus" size={16}/>Adicionar</button></div>}
+      {isAccount&&<div className="section-top"><h2>Contas</h2><button type="button" className="text-button" disabled={disabled} onClick={()=>open(type)}><Icon name="plus" size={16}/>Adicionar</button></div>}
       <SearchField key={type} className="catalog-search" label={`Pesquisar ${label}`} placeholder="Pesquisar…" value={catalogSearch} onChange={setCatalogSearch}/>
-      {!items.length?<div className="empty">Ainda sem {label}</div>:!visible.length?<EmptySearch onClear={()=>setCatalogSearch('')}/>:visible.map(item=>
-        <div className="catalog-row" key={item.id}>
+      {!items.length?<div className="empty">Ainda sem {label}</div>:!visible.length?<EmptySearch headingLevel={isAccount?3:2} onClear={()=>setCatalogSearch('')}/>:<ul className="catalog-list" role="list" aria-label={`Lista de ${label}`}>{visible.map(item=>
+        <li className="catalog-row" key={item.id}>
           <span>{isAccount?accountBadge(item.id):item.name}{item.archived&&<small> · {isAccount?'Desativada':'Arquivada'}</small>}</span>
           <div>
-            <button className="text-button" disabled={disabled} onClick={()=>open(type,{id:item.id})}>Editar</button>
-            <button className="text-button muted" disabled={disabled} onClick={()=>isAccount
+            <button type="button" className="text-button" aria-label={`Editar ${item.name}`} disabled={disabled} onClick={()=>open(type,{id:item.id})}>Editar</button>
+            <button type="button" className="text-button muted" aria-label={`${item.archived?'Reativar':isAccount?'Desativar':'Arquivar'} ${item.name}`} disabled={disabled} onClick={()=>isAccount
               ?toggleAccount(s.accounts.find(account=>account.id===item.id)!)
               :safe({type:'category',category:{...item,archived:!item.archived}},item.archived?'Categoria reativada.':'Categoria arquivada. Referências preservadas.')}
             >{item.archived?'Reativar':isAccount?'Desativar':'Arquivar'}</button>
           </div>
-        </div>
-      )}
+        </li>
+      )}</ul>}
     </section>;
   }
   const canRegisterLine=(l:Line)=>l.kind==='saving'?(pending(m,l)??0)>0:!completed(m,l.id);
@@ -649,10 +652,13 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
 
   const movementDate=(l:Line)=>l.dueDate??m.occurrences.find(o=>o.lineId===l.id)?.date??activeEvents(m)
     .filter(e=>e.lineId===l.id&&e.type!=='detail').map(e=>e.date).sort()[0];
-  function lineList(lines:Line[],baseKind?:Kind){return <MovementList key={baseKind??(screen==='plan'?tab:'savings')} lines={lines} month={m} base={!!baseKind}
+  function lineList(lines:Line[],baseKind?:Kind){
+    const EmptyHeading=baseKind||screen==='savings'?'h3':'h2';
+    return <MovementList key={baseKind??(screen==='plan'?tab:'savings')} lines={lines} month={m} base={!!baseKind}
+    headingLevel={screen==='plan'?2:3}
     view={screen==='plan'?{value:currentView,onChange:setPlanView}:undefined}
     bankOf={line=>s.accounts.find(a=>a.id===line.accountId)?.name} categoryOf={line=>s.categories.find(c=>c.id===line.categoryId)?.name} dateOf={movementDate}
-    empty={<div className="empty"><h3>{baseKind?'Sem definições deste tipo':'Ainda sem movimentos'}</h3><p>{baseKind?'Adicione uma definição para incluir nos novos meses.':'Adicione uma linha ao plano deste mês.'}</p>{baseKind&&<button className="button small" disabled={writeBlocked} onClick={()=>open('line',{target:'base',kind:baseKind})}>{({income:'Adicionar receita',expense:'Adicionar despesa',saving:'Adicionar reforço',investment:'Adicionar investimento'})[baseKind]}</button>}</div>}
+    empty={<div className="empty"><EmptyHeading>{baseKind?'Sem definições deste tipo':'Ainda sem movimentos'}</EmptyHeading><p>{baseKind?'Adicione uma definição para incluir nos novos meses.':'Adicione uma linha ao plano deste mês.'}</p>{baseKind&&<button type="button" className="button small" disabled={writeBlocked} onClick={()=>open('line',{target:'base',kind:baseKind})}>{({income:'Adicionar receita',expense:'Adicionar despesa',saving:'Adicionar reforço',investment:'Adicionar investimento'})[baseKind]}</button>}</div>}
     renderRow={l=>{
       const recent=!baseKind&&receipt?.period===m.period&&receipt.lineId===l.id?receipt.eventId:undefined;
        const payment=recent?recentPayment:undefined;
@@ -665,12 +671,12 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
        const paymentSource=!baseKind&&l.kind==='expense'&&quickExecution(l)?.source;
        const paymentLabel=paymentSource?`Pagar com ${reserve?reserveLabel(reserve):sourceName(paymentSource)}`:'Pagar';
        return <article className={`movement${baseKind?' base-row':''}${wideAmounts?' wide-amounts':''}`} key={l.id} data-testid={`line-${l.id}`}>
-       <div className="movement-name"><button className="name-button" disabled={(readOnly&&!!baseKind)||busy||uncertain||conflict||(!baseKind?false:!store.inboxReady)} onClick={()=>open(baseKind?'line':'detail',{id:l.id,target:baseKind?'base':undefined})}>{l.name}</button><div>{accountBadge(l.accountId)}{reserve&&l.kind==='expense'&&<span className="tiny"> · {sourceName(rid(reserve.id))}</span>}{reserve&&l.kind==='saving'&&reserve.accountId!==l.accountId&&<span className="tiny"> → {nameOf(reserve.accountId)}</span>}{!baseKind&&l.kind==='saving'&&l.sourceExpenseId&&<span className="tiny"> · Reforço automático</span>}{date&&<time className="tiny" dateTime={date}> · {dateLabel(date)}</time>}</div>{!baseKind&&<span className={`status ${completed(m,l.id)?'done':realized(m,l.id)>0?'partial':''}`}>{status(l)}{excess>0&&status(l)!=='Excesso'?` · Excesso de ${money(excess)}`:excess>0?` de ${money(excess)}`:''}{addedAfterInitial(l)?' · Adicionado depois do plano inicial':m.snapshot&&initialPlan(m,l)!==l.plan?' · Plano alterado':''}</span>}{reserveSpent>0&&<span className="reserve-used">Usado da poupança · {money(reserveSpent)}</span>}</div>
+       <div className="movement-name"><button type="button" className="name-button" disabled={(readOnly&&!!baseKind)||busy||uncertain||conflict||(!baseKind?false:!store.inboxReady)} onClick={()=>open(baseKind?'line':'detail',{id:l.id,target:baseKind?'base':undefined})}>{l.name}</button><div>{accountBadge(l.accountId)}{reserve&&l.kind==='expense'&&<span className="tiny"> · {sourceName(rid(reserve.id))}</span>}{reserve&&l.kind==='saving'&&reserve.accountId!==l.accountId&&<span className="tiny"> → {nameOf(reserve.accountId)}</span>}{!baseKind&&l.kind==='saving'&&l.sourceExpenseId&&<span className="tiny"> · Reforço automático</span>}{date&&<time className="tiny" dateTime={date}> · {dateLabel(date)}</time>}</div>{!baseKind&&<span className={`status ${completed(m,l.id)?'done':realized(m,l.id)>0?'partial':''}`}>{status(l)}{excess>0&&status(l)!=='Excesso'?` · Excesso de ${money(excess)}`:excess>0?` de ${money(excess)}`:''}{addedAfterInitial(l)?' · Adicionado depois do plano inicial':m.snapshot&&initialPlan(m,l)!==l.plan?' · Plano alterado':''}</span>}{reserveSpent>0&&<span className="reserve-used">Usado da poupança · {money(reserveSpent)}</span>}</div>
        <div className="amount"><small>{baseKind?'Previsto':'Plano atual'}</small>{money(l.plan)}</div>
        {!baseKind&&<><div className="amount realized"><small>Realizado</small>{money(realized(m,l.id))}</div><div className="amount"><small>Falta</small>{money(pending(m,l))}</div></>}
-       <div className="line-actions">{baseKind?<button className="button small" disabled={writeBlocked} onClick={()=>open('line',{id:l.id,target:'base'})}>Editar</button>:<>
-         {canRegisterLine(l)&&<button id={`pay-${l.id}`} data-pay className="button small primary-soft" disabled={writeBlocked} onClick={()=>saving?open('save',{id:l.id,reserveId:l.reserveId,returnTo:`detail-${l.id}`}):l.variable?open('payment',{id:l.id}):full(l)}>{l.variable?'Registar':l.kind==='income'?'Receber':saving?'Poupar':l.kind==='investment'?'Investir':paymentLabel}</button>}
-         <button id={`detail-${l.id}`} className="icon-button detail-action" aria-label={`Detalhe de ${l.name}`} disabled={busy||uncertain||conflict} onClick={()=>open('detail',{id:l.id})}><span>Detalhe</span><Icon name="arrow" size={17}/></button>
+       <div className="line-actions">{baseKind?<button type="button" className="button small" disabled={writeBlocked} onClick={()=>open('line',{id:l.id,target:'base'})}>Editar</button>:<>
+         {canRegisterLine(l)&&<button type="button" id={`pay-${l.id}`} data-pay className="button small primary-soft" disabled={writeBlocked} onClick={()=>saving?open('save',{id:l.id,reserveId:l.reserveId,returnTo:`detail-${l.id}`}):l.variable?open('payment',{id:l.id}):full(l)}>{l.variable?'Registar':l.kind==='income'?'Receber':saving?'Poupar':l.kind==='investment'?'Investir':paymentLabel}</button>}
+         <button type="button" id={`detail-${l.id}`} className="icon-button detail-action" aria-label={`Detalhe de ${l.name}`} disabled={busy||uncertain||conflict} onClick={()=>open('detail',{id:l.id})}><span>Detalhe</span><Icon name="arrow" size={17}/></button>
        </>}</div>
        {payment&&receipt&&<PaymentFeedback key={payment.id} lineId={l.id} text={receiptText(payment)} expiresAt={receipt.expiresAt} onView={()=>open('detail',{id:l.id,eventId:payment.id,returnTo:`detail-${l.id}`})}/>}
     </article>;}}/>;}
@@ -748,6 +754,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
       case 'account':
       case 'category':
         add('NAME');
+        if(modal.kind==='account')add('COLOR');
         break;
     }
     return codes;
@@ -838,7 +845,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
     }catch(e){if(e instanceof DomainError)totalPreviewError=e;}
   }
   const totalPreviewBox=selectedLine&&<div className="preview total-preview">
-    <dl><div><dt>Gasto já registado</dt><dd>{money(realized(m,selectedLine.id))}</dd></div>
+    <dl className="kv-list"><div><dt>Gasto já registado</dt><dd>{money(realized(m,selectedLine.id))}</dd></div>
       <div><dt>Novo total</dt><dd>{money(proposedTotal)}</dd></div>
       <div><dt>Ajuste ao gasto</dt><dd>{totalPreview?`${totalPreview.adjustment>0?'+':''}${money(totalPreview.adjustment)}`:'Por apurar'}</dd></div>
     </dl>
@@ -876,34 +883,55 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
   };
 
   const openReminders=m.occurrences.filter(o=>o.state==='open').length;
+  const dialogNotices = (
+    <>
+      {store.outdated&&<OutdatedNotice refresh={()=>void store.refresh()}/>}
+      {conflict&&<div className="callout" role="alert"><p>Os dados mudaram desde que abriu esta edição.</p><button type="button" className="button" onClick={reloadAfterConflict}>Recarregar para voltar a editar</button></div>}
+      {busy&&<StatusMessage className="callout">A confirmar gravação local…</StatusMessage>}
+      {uncertain&&<div className="callout" role={error?'status':'alert'}><p>Resposta por confirmar. Consulte o resultado antes de iniciar outro registo.</p><button type="button" className="button" disabled={busy} onClick={retryPending}>Verificar confirmação</button></div>}
+    </>
+  );
   return <div className="app-shell" data-ready={ready} aria-busy={busy||(!readOnly&&!store.inboxReady&&!store.inboxError)}>
-    <aside className="sidebar"><div className="brand"><span className="brand-mark"><Icon name="leaf" size={24}/></span><div>O meu mês<small>UM PLANO, MAIS CLAREZA.</small></div></div><div className="nav-caption">O SEU ESPAÇO</div><WorkspaceNavigation screen={screen} openReminders={openReminders} onNavigate={navigate}/></aside>
+    <header className="topbar">
+      <div className="topbar-start">
+        <div className="mobile-navigation" onKeyDown={e=>{if(e.key==='Escape'&&menu){e.preventDefault();closeMenu();}}} onBlur={e=>{if(menu&&!e.currentTarget.contains(e.relatedTarget))setMenu(false);}}>
+          <button type="button" ref={menuButton} className="button small" aria-expanded={menu} aria-controls="mobile-menu" onClick={()=>menu?closeMenu():setMenu(true)}>Menu</button>
+          <div id="mobile-menu" ref={menuPanel} hidden={!menu}><WorkspaceNavigation screen={screen} openReminders={openReminders} label="Navegação principal móvel" onNavigate={next=>{navigate(next);closeMenu();}}/></div>
+        </div>
+        <div className="topbar-brand"><img src="/icon.svg" width="28" height="28" alt=""/><span>O meu mês</span></div>
+        <span className="topbar-context">{shared?'Espaço partilhado':'Espaço privado'}{readOnly?' · Leitor':''} <span className="muted">/ {navigation.find(n=>n.id===screen)?.label}</span></span>
+      </div>
+      <div className="topbar-controls">
+        <div className="month-controls"><label className="sr-only" htmlFor="month-select">Mês selecionado</label><select id="month-select" className="select" value={s.selected} onChange={e=>store.selectPeriod(e.target.value)} aria-label="Mês selecionado">{store.periods.map(p=><option key={p} value={p}>{monthLabel(p)}</option>)}</select><button type="button" className="button small" disabled={writeBlocked} onClick={()=>open('month')}><Icon name="plus" size={16}/>Novo mês</button></div>
+        {spaceControls}
+      </div>
+      <strong className="mobile-screen-title" aria-hidden="true">{navigation.find(n=>n.id===screen)?.label}</strong>
+    </header>
+    {notices}
+    <div className="app-body">
+    <aside className="sidebar" aria-label="Secções do espaço"><WorkspaceNavigation screen={screen} openReminders={openReminders} onNavigate={navigate}/></aside>
     <div className="workspace">
-    <header className="topbar"><div className="mobile-navigation" onKeyDown={e=>{if(e.key==='Escape'&&menu){e.preventDefault();closeMenu();}}} onBlur={e=>{if(menu&&!e.currentTarget.contains(e.relatedTarget))setMenu(false);}}>
-      <button ref={menuButton} className="button small" aria-expanded={menu} aria-controls="mobile-menu" onClick={()=>menu?closeMenu():setMenu(true)}>Menu</button>
-      <div id="mobile-menu" ref={menuPanel} hidden={!menu}><WorkspaceNavigation screen={screen} openReminders={openReminders} onNavigate={next=>{navigate(next);closeMenu();}}/></div>
-    </div><span>{shared?'Espaço partilhado':'Espaço privado'}{readOnly?' · Leitor':''} <span className="muted">/ {navigation.find(n=>n.id===screen)?.label}</span></span><div className="month-controls"><label className="sr-only" htmlFor="month-select">Mês selecionado</label><select id="month-select" value={s.selected} onChange={e=>store.selectPeriod(e.target.value)} aria-label="Mês selecionado">{store.periods.map(p=><option key={p} value={p}>{monthLabel(p)}</option>)}</select><button className="button small" disabled={writeBlocked} onClick={()=>open('month')}><Icon name="plus" size={16}/>Novo mês</button></div><strong className="mobile-screen-title" aria-hidden="true">{navigation.find(n=>n.id===screen)?.label}</strong></header>
     <main id="main" tabIndex={-1}>
       <p className="sr-only" role="status" aria-atomic="true">{recentPayment&&`${recentPayment.line?.name??m.lines.find(line=>line.id===recentPayment.lineId)?.name??''} · ${receiptText(recentPayment)}`}</p>
       {store.outdated&&!modal&&!duplicate?<OutdatedNotice refresh={()=>void store.refresh()}/>:store.error&&!store.outdated&&<ErrorMessage>{store.error}</ErrorMessage>}
       {!readOnly&&!store.inboxReady&&store.inboxError&&!busy&&<div className="callout" role="alert"><p>{store.inboxError}</p><button type="button" className="button" onClick={()=>void store.checkInbox()}>Tentar novamente</button></div>}
       {busy&&<StatusMessage className="callout">A confirmar gravação local…</StatusMessage>}
       {uncertain&&<div className="callout" role="alert"><p>{store.pendingPeriod?`Confirmação por verificar · ${monthLabel(store.pendingPeriod)}.`:'Confirmação por verificar.'}</p><button type="button" className="button" disabled={busy} onClick={retryPending}>Verificar confirmação</button></div>}
-      {globalError&&<div id="workspace-error" className="form-error" role="alert"><p>{globalError}</p>{conflict&&<button className="button" onClick={reloadAfterConflict}>Recarregar para voltar a editar</button>}</div>}
-      {notice&&<div className="toast" role="status"><Icon name="check" size={18}/><span>{notice}</span><button aria-label="Fechar mensagem" className="icon-button" onClick={()=>setNotice('')}><Icon name="close" size={16}/></button></div>}
-      <div className={screen==='categories'?'page-heading categories-heading':'page-heading'}>
+      {globalError&&<div id="workspace-error" className="form-error" role="alert"><p>{globalError}</p>{conflict&&<button type="button" className="button" onClick={reloadAfterConflict}>Recarregar para voltar a editar</button>}</div>}
+      {notice&&<div className="toast" role="status"><Icon name="check" size={18}/><span>{notice}</span><button type="button" aria-label="Fechar mensagem" className="icon-button" onClick={()=>setNotice('')}><Icon name="close" size={16}/></button></div>}
+      <div className="page-heading">
         <div><span className="eyebrow">{monthLabel(s.selected)}</span><h1>{navigation.find(n=>n.id===screen)?.label}</h1>
           {screen!=='month'&&<p>{screenDescriptions[screen]}</p>}
         </div>
         {screen==='month'?<div className="section-links month-quick-links" role="group" aria-label="Atalhos do mês">
-          <button className="text-button" onClick={()=>navigate('plan')}>Ver plano e movimentos</button>
-          <button className="text-button" onClick={()=>navigate('recurring')}>Rever lembretes <span>{m.occurrences.filter(o=>o.state==='open').length} por rever</span></button>
+          <button type="button" className="text-button" onClick={()=>navigate('plan')}>Ver plano e movimentos</button>
+          <button type="button" className="text-button" onClick={()=>navigate('recurring')}>Rever lembretes <span>{m.occurrences.filter(o=>o.state==='open').length} por rever</span></button>
           <a href="#budget-title">Ver sobras do mês</a>
         </div>:screen==='accounts'?<div className="account-actions">
-          <button className="button" disabled={writeBlocked} onClick={()=>open('transfer')}><Icon name="transfer" size={17}/>Transferir entre contas</button>
-          <button className="button primary" disabled={writeBlocked} onClick={()=>open('account')}><Icon name="plus" size={17}/>Adicionar conta</button>
-        </div>:screen==='categories'?<button className="button primary" disabled={writeBlocked} onClick={()=>open('category')}><Icon name="plus" size={17}/>Adicionar categoria</button>
-        :screen==='base'?<button className="button primary" disabled={writeBlocked} onClick={()=>open('line',{target:'base'})}><Icon name="plus" size={17}/>Adicionar ao modelo</button>:null}
+          <button type="button" className="button" disabled={writeBlocked} onClick={()=>open('transfer')}><Icon name="transfer" size={17}/>Transferir entre contas</button>
+          <button type="button" className="button primary" disabled={writeBlocked} onClick={()=>open('account')}><Icon name="plus" size={17}/>Adicionar conta</button>
+        </div>:screen==='categories'?<button type="button" className="button primary" disabled={writeBlocked} onClick={()=>open('category')}><Icon name="plus" size={17}/>Adicionar categoria</button>
+        :screen==='base'?<button type="button" className="button primary" disabled={writeBlocked} onClick={()=>open('line',{target:'base'})}><Icon name="plus" size={17}/>Adicionar ao modelo</button>:null}
       </div>
       {screen==='month'&&unassignedExpenses>0&&<p className="warning">{money(unassignedExpenses)} em despesas por atribuir a uma origem. Consulte ou corrija os registos em Plano e movimentos.</p>}
       {screen === 'month' && <MonthOverview state={s} month={m} disabled={writeBlocked}
@@ -928,13 +956,13 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
             <div className="plan-toolbar-actions">
               <MovementFilters value={currentView} onApply={setPlanView} hasSnapshot={!!m.snapshot}
                 accounts={filterAccounts} categories={filterCategories}/>
-              <button className="button primary" disabled={writeBlocked} onClick={()=>open(tab==='saving'?'goal':'line',{kind:tab})}>
+              <button type="button" className="button primary" disabled={writeBlocked} onClick={()=>open(tab==='saving'?'goal':'line',{kind:tab})}>
                 <Icon name="plus" size={17}/>{createLabel[tab]}
               </button>
             </div>
           </div>
           <ActiveMovementFilters value={currentView} onRemove={setPlanView} accounts={filterAccounts} categories={filterCategories}/>
-          {hasLineFilters&&<div className="plan-filter"><span>{pendingOnly?'A mostrar por realizar':`${filtered.length} de ${tabLines.length} movimentos`}</span><button className="text-button" onClick={()=>setPlanView(defaultMovementView)}>Ver todos os movimentos</button></div>}
+          {hasLineFilters&&<div className="plan-filter"><span>{pendingOnly?'A mostrar por realizar':`${filtered.length} de ${tabLines.length} movimentos`}</span><button type="button" className="text-button" onClick={()=>setPlanView(defaultMovementView)}>Ver todos os movimentos</button></div>}
           <div id="movement-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
             {search.trim()&&!filtered.length?<EmptySearch onClear={()=>setSearch('')}/>:hasLineFilters&&!filtered.length?<div className="empty">{pendingOnly?'Sem movimentos por realizar.':'Sem movimentos para estes filtros.'}</div>:lineList(filtered)}
           </div>
@@ -948,7 +976,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
               <div className="metric-heading"><h2 className="metric-title">{label}</h2><span className="account-total-icon"><Icon name={icon} size={18}/></span></div>
               <strong className={isLongAmount(total)?'long-amount':undefined}>{total===null?'Por apurar':money(total)}</strong>
               <small>{amounts.length<keys.length&&total!==null?'Subtotal · ':''}{amounts.length} de {keys.length} {unit}{unit==='saldos conhecidos'?'':' com saldo conhecido'}</small>
-              {label==='Poupanças'&&<button className="text-button metric-toggle" onClick={()=>navigate('savings')}>Ver poupanças <Icon name="arrow" size={15}/></button>}
+              {label==='Poupanças'&&<button type="button" className="text-button metric-toggle" onClick={()=>navigate('savings')}>Ver poupanças <Icon name="arrow" size={15}/></button>}
             </article>;
           })}
         </section>
@@ -961,21 +989,21 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
             return <article className="panel account-card" key={a.id}>
               <div className="section-top">{accountBadge(a.id)}<span className="pill">{a.archived?'Desativada':a.restricted?'Uso restrito':'Conta principal'}</span></div>
               <strong className="balance-value">{money(b)}</strong><span className="tiny">Saldo calculado</span>
-              <dl><div><dt>Saldo inicial</dt><dd>{money(m.initials[source])}</dd></div><div><dt>Efeitos realizados</dt><dd>{money(effects(m,source))}</dd></div>
+              <dl className="kv-list"><div><dt>Saldo inicial</dt><dd>{money(m.initials[source])}</dd></div><div><dt>Efeitos realizados</dt><dd>{money(effects(m,source))}</dd></div>
                 <div><dt>{hasInvestment?'Despesas, poupanças e investimentos por realizar':'Despesas e poupanças por realizar'}</dt><dd>{money(commit)}</dd></div>
                 <div><dt>Saldo previsto</dt><dd className={b!=null&&commit!=null&&b-commit<0?'negative':''}>{money(b==null||commit==null?null:b-commit)}</dd></div></dl>
               {b!=null&&commit!=null&&b<commit&&<p className="warning">Fundos insuficientes nesta conta.</p>}
-              <button className="button" disabled={writeBlocked} onClick={()=>open(b==null?'initial':'reconcile',{source})}>{b==null?'Introduzir saldo inicial':'Atualizar montante'}</button>
+              <button type="button" className="button" disabled={writeBlocked} onClick={()=>open(b==null?'initial':'reconcile',{source})}>{b==null?'Introduzir saldo inicial':'Atualizar montante'}</button>
               <button type="button" id={`account-history-${a.id}`} className="button" aria-haspopup="dialog" onClick={()=>{
                 setNotice('');
                 setModal({kind:'accountHistory',source,returnTo:`account-history-${a.id}`,requestId:newRequestId()});
               }}>Ver movimentos da conta</button>
-              <details className="account-management"><summary>Gerir conta</summary>
+              <details className="disclosure account-management"><summary>Gerir conta</summary>
                 <p>{a.archived?'Fora das novas seleções de conta.':'Pode retirar esta conta das novas seleções.'} Os registos guardados continuam disponíveis.</p>
                 <div className="account-actions">
-                  <button className="text-button" disabled={writeBlocked} onClick={()=>open('account',{id:a.id})}>Editar conta</button>
-                  <button className="text-button" disabled={writeBlocked} onClick={()=>toggleAccount(a)}>{a.archived?'Reativar':'Desativar'}</button>
-                  <button className={`text-button${deletable?' danger':''}`} disabled={writeBlocked||!deletable} onClick={()=>open('deleteAccount',{id:a.id})}>Eliminar conta</button>
+                  <button type="button" className="text-button" disabled={writeBlocked} onClick={()=>open('account',{id:a.id})}>Editar conta</button>
+                  <button type="button" className="text-button" disabled={writeBlocked} onClick={()=>toggleAccount(a)}>{a.archived?'Reativar':'Desativar'}</button>
+                  <button type="button" className={`text-button${deletable?' danger':''}`} disabled={writeBlocked||!deletable} onClick={()=>open('deleteAccount',{id:a.id})}>Eliminar conta</button>
                 </div>
                 {!deletable&&<p>Disponível para eliminação quando a conta nunca foi usada em saldos ou movimentos e está sem referências no plano, nas poupanças e nos lembretes.</p>}
               </details>
@@ -986,7 +1014,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
       {screen==='savings'&&<>
         <div className="savings-toolbar">
           <SearchField label="Pesquisar poupanças" placeholder="Pesquisar poupança ou banco…" value={search} onChange={setSearch}/>
-          <button className="button" disabled={writeBlocked} onClick={()=>open('reserve')}>Criar poupança</button>
+          <button type="button" className="button" disabled={writeBlocked} onClick={()=>open('reserve')}>Criar poupança</button>
         </div>
         <div className="callout savings-explainer"><Icon name="leaf"/><p>Quando põe dinheiro numa poupança, o saldo disponível na conta à ordem baixa e o saldo da poupança aumenta. Se pagar uma despesa com esse dinheiro, o valor é descontado da poupança.</p></div>
         {!s.reserves.length&&<div className="empty"><h2>Ainda não tem poupanças</h2><p>Crie uma poupança para indicar o saldo acumulado e definir um objetivo para o mês.</p></div>}
@@ -1005,24 +1033,24 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
               <strong className="balance-value">{money(b??defaultReserveInitial(s,m,r.id))}</strong>
               {b===null&&<small>Estimativa por confirmar</small>}
             </div>
-            <button className="button" disabled={writeBlocked} onClick={()=>open(b===null?'initial':'reconcile',{source:key})}>
+            <button type="button" className="button" disabled={writeBlocked} onClick={()=>open(b===null?'initial':'reconcile',{source:key})}>
               {b===null?'Introduzir Total Acumulado da Poupança':'Atualizar montante total poupado'}
             </button>
-            <dl className="savings-progress">
+            <dl className="kv-list savings-progress">
               <div><dt>Objetivo do mês</dt><dd>{goalLines.length?money(progress.target):'Por definir'}</dd></div>
               <div><dt>Reforçado para o objetivo este mês</dt><dd>{money(progress.saved)}</dd></div>
               <div><dt>Falta poupar</dt><dd>{goalLines.length?money(progress.remaining):'Por definir'}</dd></div>
               <div><dt>Reforços extra deste mês</dt><dd>{money(extra)}</dd></div>
             </dl>
             <h3 className="savings-outflows-title">Saídas deste mês</h3>
-            <dl className="savings-outflows">
+            <dl className="kv-list savings-outflows">
               <div><dt>Gasto a partir desta poupança</dt><dd>{money(spent)}</dd></div>
               <div><dt>Devolvido à conta</dt><dd>{money(withdrawn-spent)}</dd></div>
             </dl>
             {warning&&<p className="warning">{reserveWarningText(warning)}</p>}
-            <button className="text-button" disabled={writeBlocked} onClick={()=>open('goal',{reserveId:r.id})}>{goalLines.length?'Editar objetivo do mês':'Quanto quer poupar este mês?'}</button>
-            <button className="button primary-soft" disabled={writeBlocked} onClick={()=>open('save',{reserveId:r.id})}>Poupar</button>
-            {canAssociate&&<button className="text-button" disabled={writeBlocked} onClick={()=>open('associateSaving',{reserveId:r.id})}>Associar reforço já registado</button>}
+            <button type="button" className="text-button" disabled={writeBlocked} onClick={()=>open('goal',{reserveId:r.id})}>{goalLines.length?'Editar objetivo do mês':'Quanto quer poupar este mês?'}</button>
+            <button type="button" className="button primary-soft" disabled={writeBlocked} onClick={()=>open('save',{reserveId:r.id})}>Poupar</button>
+            {canAssociate&&<button type="button" className="text-button" disabled={writeBlocked} onClick={()=>open('associateSaving',{reserveId:r.id})}>Associar reforço já registado</button>}
             <HistoryDisclosure title="Histórico da poupança">{history(key)}</HistoryDisclosure>
             <div className="account-actions savings-object-actions">
               <button type="button" id={`edit-reserve-${r.id}`} className="text-button" disabled={writeBlocked} onClick={()=>open('reserve',{id:r.id,returnTo:`edit-reserve-${r.id}`})}>Editar poupança</button>
@@ -1032,7 +1060,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
         })}</div>
         <section className="panel spaced" aria-labelledby="planned-savings-title">
           <div className="section-top"><h2 id="planned-savings-title" tabIndex={-1}>Reforços planeados para este mês</h2>
-            <button className="text-button" onClick={()=>{navigate('plan');setTab('saving');}}>Abrir no plano<Icon name="arrow" size={16}/></button>
+            <button type="button" className="text-button" onClick={()=>{navigate('plan');setTab('saving');}}>Abrir no plano<Icon name="arrow" size={16}/></button>
           </div>{lineList(m.lines.filter(l=>l.kind==='saving'))}
         </section>
       </>}
@@ -1048,11 +1076,12 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
           {lineList(s.base.filter(l=>l.kind===k),k)}
         </section>)}</>}
       {screen==='categories'&&renderCatalog('category')}
-      {screen==='settings'&&<>{sharing}<div className="callout"><Icon name="info"/><p>Desativar uma conta retira-a das novas seleções e preserva as referências existentes.</p></div><div className="settings-grid">{renderCatalog('account')}</div></>}
+      {screen==='settings'&&<>{sharing}<div className="callout"><Icon name="info"/><p>Desativar uma conta retira-a das novas seleções e preserva as referências existentes.</p></div>{renderCatalog('account')}</>}
       <footer className="page-footer"><span>O meu mês <span>·</span> Cada mês, um novo ponto de partida.</span></footer>
-    </main></div>
-    {duplicate?<DuplicateReview notice={duplicate.notice} busy={busy||uncertain} onClose={dismissDuplicate} onConfirm={()=>void confirmDuplicate()} refresh={store.outdated?()=>void store.refresh():undefined}/>:modal&&<Dialog focusKey={`${modal.kind}:${modal.id??modal.source??modal.eventId??''}`} title={titles[modal.kind]} onClose={close} returnTo={modal.returnTo} eyebrow={modal.kind==='accountHistory'?monthLabel(m.period):undefined}>{store.outdated&&<OutdatedNotice refresh={()=>void store.refresh()}/>} {conflict&&<div className="callout" role="alert"><p>Os dados mudaram desde que abriu esta edição.</p><button className="button" onClick={reloadAfterConflict}>Recarregar para voltar a editar</button></div>}{busy&&<StatusMessage className="callout">A confirmar gravação local…</StatusMessage>}{uncertain&&<div className="callout"><p>Resposta por confirmar. Consulte o resultado antes de iniciar outro registo.</p><button className="button" disabled={busy} onClick={retryPending}>Verificar confirmação</button></div>}{modal.kind==='accountHistory'?<>
+    </main></div></div>
+    {duplicate?<DuplicateReview notice={duplicate.notice} busy={busy||uncertain} onClose={dismissDuplicate} onConfirm={()=>void confirmDuplicate()} refresh={store.outdated?()=>void store.refresh():undefined}/>:modal&&<Dialog focusKey={`${modal.kind}:${modal.id??modal.source??modal.eventId??''}`} title={titles[modal.kind]} onClose={close} returnTo={modal.returnTo} eyebrow={modal.kind==='accountHistory'?monthLabel(m.period):undefined}>{modal.kind==='accountHistory'?<>
       <div className="dialog-body account-history">
+        {dialogNotices}
         <p>A data do movimento indica quando ocorreu. A data de registo indica quando foi guardado na aplicação.</p>
         {notice&&<StatusMessage className="toast">{notice}</StatusMessage>}
         {error&&<p id="form-error" role="alert" className="form-error">{error}</p>}
@@ -1060,23 +1089,23 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
       </div>
       <div className="dialog-footer"><button type="button" className="button" onClick={close}>Fechar</button></div>
     </>:modal.kind==='detail'&&selectedLine?<>
-      <div className="dialog-body"><div className="detail-subheading">{accountBadge(selectedLine.accountId)}<span className="pill">{status(selectedLine)}</span></div><dl className="detail-values"><div><dt>Plano inicial {m.snapshot?`· ${dateLabel(m.snapshot.date)}`:'· ainda não guardado'}</dt><dd>{m.snapshot?money(initialPlan(m,selectedLine)):'Sem referência'}</dd></div><div><dt>{selectedLine.kind==='saving'?'Objetivo do mês':'Plano atual'}</dt><dd>{money(selectedLine.plan)}</dd></div>{selectedReminder&&<div><dt>Data do lembrete</dt><dd>{dateLabel(selectedReminder.date)}</dd></div>}{m.snapshot?.reminderDates?.[selectedLine.id]&&<div><dt>Data na referência inicial</dt><dd>{dateLabel(m.snapshot.reminderDates[selectedLine.id])}</dd></div>}<div><dt>{selectedLine.kind==='saving'?'Reforçado para o objetivo este mês':'Realizado'}</dt><dd>{money(realized(m,selectedLine.id))}</dd></div><div><dt>{selectedLine.kind==='saving'?'Falta poupar':'Por realizar'}</dt><dd>{money(pending(m,selectedLine))}</dd></div><div><dt>Desvio realizado face ao plano atual</dt><dd>{selectedLine.plan==null?'Por indicar':`${realized(m,selectedLine.id)>selectedLine.plan?'+':''}${money(realized(m,selectedLine.id)-selectedLine.plan)}`}</dd></div>{m.snapshot&&<div><dt>Alteração do plano face ao inicial</dt><dd>{selectedLine.plan==null||initialPlan(m,selectedLine)==null?'Por indicar':money(selectedLine.plan-initialPlan(m,selectedLine)!)}</dd></div>}</dl>{m.snapshot&&!m.snapshot.lines.some(l=>l.id===selectedLine.id)&&<p className="warning">Adicionado depois do plano inicial. Referência inicial: 0,00 €.</p>}{!readOnly&&<><div className="detail-buttons">
-        {canRegisterLine(selectedLine)&&<button className="button primary" disabled={writeBlocked} onClick={()=>selectedLine.kind==='saving'
+      <div className="dialog-body">{dialogNotices}<div className="detail-subheading">{accountBadge(selectedLine.accountId)}<span className="pill">{status(selectedLine)}</span></div><dl className="kv-list detail-values"><div><dt>Plano inicial {m.snapshot?`· ${dateLabel(m.snapshot.date)}`:'· ainda não guardado'}</dt><dd>{m.snapshot?money(initialPlan(m,selectedLine)):'Sem referência'}</dd></div><div><dt>{selectedLine.kind==='saving'?'Objetivo do mês':'Plano atual'}</dt><dd>{money(selectedLine.plan)}</dd></div>{selectedReminder&&<div><dt>Data do lembrete</dt><dd>{dateLabel(selectedReminder.date)}</dd></div>}{m.snapshot?.reminderDates?.[selectedLine.id]&&<div><dt>Data na referência inicial</dt><dd>{dateLabel(m.snapshot.reminderDates[selectedLine.id])}</dd></div>}<div><dt>{selectedLine.kind==='saving'?'Reforçado para o objetivo este mês':'Realizado'}</dt><dd>{money(realized(m,selectedLine.id))}</dd></div><div><dt>{selectedLine.kind==='saving'?'Falta poupar':'Por realizar'}</dt><dd>{money(pending(m,selectedLine))}</dd></div><div><dt>Desvio realizado face ao plano atual</dt><dd>{selectedLine.plan==null?'Por indicar':`${realized(m,selectedLine.id)>selectedLine.plan?'+':''}${money(realized(m,selectedLine.id)-selectedLine.plan)}`}</dd></div>{m.snapshot&&<div><dt>Alteração do plano face ao inicial</dt><dd>{selectedLine.plan==null||initialPlan(m,selectedLine)==null?'Por indicar':money(selectedLine.plan-initialPlan(m,selectedLine)!)}</dd></div>}</dl>{m.snapshot&&!m.snapshot.lines.some(l=>l.id===selectedLine.id)&&<p className="warning">Adicionado depois do plano inicial. Referência inicial: 0,00 €.</p>}{!readOnly&&<><div className="detail-buttons">
+        {canRegisterLine(selectedLine)&&<button type="button" className="button primary" disabled={writeBlocked} onClick={()=>selectedLine.kind==='saving'
           ?open('save',{id:selectedLine.id,reserveId:selectedLine.reserveId,returnTo:`detail-${selectedLine.id}`})
           :open('payment',{id:selectedLine.id,returnTo:`detail-${selectedLine.id}`})}>
           {selectedLine.kind==='saving'?'Poupar':selectedLine.variable?'Registar compra / total':selectedLine.kind==='expense'?'Parcial ou diferente':selectedLine.kind==='income'?'Registar recebimento':'Registar investimento'}
         </button>}
-        <button className="button" disabled={writeBlocked} onClick={()=>selectedLine.kind==='saving'
+        <button type="button" className="button" disabled={writeBlocked} onClick={()=>selectedLine.kind==='saving'
           ?open('goal',{id:selectedLine.id,reserveId:selectedLine.reserveId,returnTo:`detail-${selectedLine.id}`})
           :open('line',{id:selectedLine.id,returnTo:`detail-${selectedLine.id}`})}>
           {selectedLine.kind==='saving'?'Editar objetivo do mês':'Editar plano atual'}
         </button>
       </div>
       {selectedLine.kind==='expense'&&!completed(m,selectedLine.id)&&<div className="other-bank">
-        <button className="button" disabled={writeBlocked} onClick={()=>open('payment',{id:selectedLine.id,otherBank:true,returnTo:`detail-${selectedLine.id}`})}>Registar pagamento por outro banco</button>
+        <button type="button" className="button" disabled={writeBlocked} onClick={()=>open('payment',{id:selectedLine.id,otherBank:true,returnTo:`detail-${selectedLine.id}`})}>Registar pagamento por outro banco</button>
         <p className="tiny">Use esta opção se pagou a despesa a partir de um banco diferente do previsto. O montante será descontado no banco que indicar.</p>
-      </div>}</>}{m.snapshot&&<p className="tiny">Referência guardada: {m.snapshot.lines.find(l=>l.id===selectedLine.id)?.name??'Linha adicionada depois'} · {m.snapshot.catalog.accounts.find(a=>a.id===m.snapshot!.lines.find(l=>l.id===selectedLine.id)?.accountId)?.name??'Conta por indicar'} · {m.snapshot.catalog.categories.find(c=>c.id===m.snapshot!.lines.find(l=>l.id===selectedLine.id)?.categoryId)?.name??'Categoria por indicar'}</p>}<h3 className="spaced">Registos e correções</h3>{history(undefined,selectedLine.id)}{error&&<p id="form-error" role="alert" className="form-error">{error}</p>}</div><div className="dialog-footer"><button className="button" onClick={close}>Fechar</button></div>
-    </>:<form key={`${modal.kind}:${modal.id??modal.source??modal.eventId??''}`} onSubmit={submit} noValidate aria-busy={busy}><fieldset className="form-fields" disabled={writeBlocked}><div className="dialog-body">
+      </div>}</>}{m.snapshot&&<p className="tiny">Referência guardada: {m.snapshot.lines.find(l=>l.id===selectedLine.id)?.name??'Linha adicionada depois'} · {m.snapshot.catalog.accounts.find(a=>a.id===m.snapshot!.lines.find(l=>l.id===selectedLine.id)?.accountId)?.name??'Conta por indicar'} · {m.snapshot.catalog.categories.find(c=>c.id===m.snapshot!.lines.find(l=>l.id===selectedLine.id)?.categoryId)?.name??'Categoria por indicar'}</p>}<h3 className="spaced">Registos e correções</h3>{history(undefined,selectedLine.id)}{error&&<p id="form-error" role="alert" className="form-error">{error}</p>}</div><div className="dialog-footer"><button type="button" className="button" onClick={close}>Fechar</button></div>
+    </>:<form key={`${modal.kind}:${modal.id??modal.source??modal.eventId??''}`} onSubmit={submit} noValidate aria-busy={busy}><div className="dialog-body">{dialogNotices}<fieldset className="form-fields" disabled={writeBlocked}>
       <InitialBalances sources={missingBalances.filter(source=>source.id!==secondSource)} values={values} errorSource={initialErrorSource} error={error} onChange={(source,value)=>set(`initial:${source}`,value)}/>
       {correction&&<><p className="preview">Ao confirmar, o histórico guarda a compensação e o registo corrigido no mesmo mês.</p>
         {amountField(correction.type==='total'?'Total gasto até à data (€)':'Montante (€)')}{dateField}
@@ -1103,7 +1132,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
         </>}
         {modal.kind==='initial'&&!savingsInitial&&<p className="preview">Indique o saldo da conta à ordem, separado das poupanças.</p>}
       </>}
-      {modal.kind==='payment'&&selectedLine&&<><p><strong>{selectedLine.name}</strong> · previsto {money(selectedLine.plan)} · falta {money(pending(m,selectedLine))}</p>{selectedLine.variable&&!modal.otherBank&&<label>Tipo de registo<select value={value('mode')} onChange={e=>{set('mode',e.target.value);set('amount',e.target.value==='total'?inputMoney(realized(m,selectedLine.id)):'' );}}><option value="purchase">Compra individual</option><option value="total">Total acumulado</option><option value="detail">Detalhar compra já incluída num total</option></select></label>}{selectedLine.variable&&value('mode')!=='total'&&<label>Nome da compra (opcional)<input value={value('description')} onChange={e=>set('description',e.target.value)} placeholder="Ex.: Continente ou Mercearia" maxLength={120}/></label>}{value('mode')==='detail'&&<><label>Ajuste que já inclui esta compra<Select options={activeEvents(m).filter(e=>e.lineId===selectedLine.id&&e.type==='total'&&e.amount>0&&totalUnallocated(m,e)>0).map(e=>({id:e.id,name:`${dateLabel(e.date)} · ${money(totalUnallocated(m,e))} por detalhar · ${Object.keys(e.deltas).map(sourceName).join(', ')}`}))} emptyLabel="Sem ajustes por detalhar" placeholder="Escolha o ajuste" aria-invalid={invalidField('DETAIL')} aria-describedby={invalidField('DETAIL')?'form-error':undefined} value={value('totalId')} onChange={e=>set('totalId',e.target.value)} required/>{fieldError('DETAIL')}</label><p className="preview">Use a mesma origem do ajuste. Este detalhe identifica uma compra já contabilizada e não aumenta o gasto nem volta a descontar dinheiro.</p></>}{amountField(value('mode')==='total'?'Total gasto até à data (€)':'Montante (€)')}<div className="form-two">{dateField}{sourceField(selectedLine.kind==='income'?'Banco onde recebe o dinheiro':modal.otherBank?'Banco de onde saiu o dinheiro':'Origem do dinheiro','source',expensePaymentSources)}</div>{selectedLine.kind==='expense'&&value('mode')!=='detail'&&<p className="tiny">Escolha a conta ou poupança que usou. No plano: {sourceName(plannedSource(selectedLine))}.</p>}{selectedLine.kind==='saving'&&<p className="preview">Destino: {sourceName(rid(selectedLine.reserveId!))}. Não conta como despesa.</p>}{selectedLine.kind==='investment'&&<p className="preview">A aplicação reduz o saldo da conta principal e fica no histórico. O valor da carteira não é acompanhado nesta aplicação.</p>}{value('mode')==='total'&&totalPreviewBox}{!selectedLine.variable&&value('mode')!=='detail'&&completionField}<p className="tiny">O estado e o saldo mudam após confirmar. Pode corrigir ou anular o registo no detalhe.</p></>}
+      {modal.kind==='payment'&&selectedLine&&<><p><strong>{selectedLine.name}</strong> · previsto {money(selectedLine.plan)} · falta {money(pending(m,selectedLine))}</p>{selectedLine.variable&&!modal.otherBank&&<label>Tipo de registo<select className="select" value={value('mode')} onChange={e=>{set('mode',e.target.value);set('amount',e.target.value==='total'?inputMoney(realized(m,selectedLine.id)):'' );}}><option value="purchase">Compra individual</option><option value="total">Total acumulado</option><option value="detail">Detalhar compra já incluída num total</option></select></label>}{selectedLine.variable&&value('mode')!=='total'&&<label>Nome da compra (opcional)<input value={value('description')} onChange={e=>set('description',e.target.value)} placeholder="Ex.: Continente ou Mercearia" maxLength={120}/></label>}{value('mode')==='detail'&&<><label>Ajuste que já inclui esta compra<Select options={activeEvents(m).filter(e=>e.lineId===selectedLine.id&&e.type==='total'&&e.amount>0&&totalUnallocated(m,e)>0).map(e=>({id:e.id,name:`${dateLabel(e.date)} · ${money(totalUnallocated(m,e))} por detalhar · ${Object.keys(e.deltas).map(sourceName).join(', ')}`}))} emptyLabel="Sem ajustes por detalhar" placeholder="Escolha o ajuste" aria-invalid={invalidField('DETAIL')} aria-describedby={invalidField('DETAIL')?'form-error':undefined} value={value('totalId')} onChange={e=>set('totalId',e.target.value)} required/>{fieldError('DETAIL')}</label><p className="preview">Use a mesma origem do ajuste. Este detalhe identifica uma compra já contabilizada e não aumenta o gasto nem volta a descontar dinheiro.</p></>}{amountField(value('mode')==='total'?'Total gasto até à data (€)':'Montante (€)')}<div className="form-two">{dateField}{sourceField(selectedLine.kind==='income'?'Banco onde recebe o dinheiro':modal.otherBank?'Banco de onde saiu o dinheiro':'Origem do dinheiro','source',expensePaymentSources)}</div>{selectedLine.kind==='expense'&&value('mode')!=='detail'&&<p className="tiny">Escolha a conta ou poupança que usou. No plano: {sourceName(plannedSource(selectedLine))}.</p>}{selectedLine.kind==='saving'&&<p className="preview">Destino: {sourceName(rid(selectedLine.reserveId!))}. Não conta como despesa.</p>}{selectedLine.kind==='investment'&&<p className="preview">A aplicação reduz o saldo da conta principal e fica no histórico. O valor da carteira não é acompanhado nesta aplicação.</p>}{value('mode')==='total'&&totalPreviewBox}{!selectedLine.variable&&value('mode')!=='detail'&&completionField}<p className="tiny">O estado e o saldo mudam após confirmar. Pode corrigir ou anular o registo no detalhe.</p></>}
       {expenseRemainder>0&&!shortage&&remainderReserves.length>0&&<div className="preview expense-remainder">
         <p>Sobraram <strong>{money(expenseRemainder)}</strong> do valor previsto.</p>
         <Choice label="Para que poupança quer mover a sobra?" name="remainderReserve"
@@ -1115,11 +1144,11 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
       {modal.kind==='payment'&&<>{reserveAfterField}{paymentShortfall}</>}
       {modal.kind==='line'&&<>
         {nameField}
-        {modal.target&&<label>Tipo<select value={value('kind')} onChange={e=>{set('kind',e.target.value);set('reserve','');}}><option value="expense">Despesa</option><option value="income">Receita</option><option value="saving">Reforço de poupança</option><option value="investment">Investimento</option></select></label>}
-        {value('kind')==='expense'&&<label>Tipo de despesa<select value={value('variable')||'false'} onChange={e=>set('variable',e.target.value)}>
+        {modal.target&&<label>Tipo<select className="select" value={value('kind')} onChange={e=>{set('kind',e.target.value);set('reserve','');}}><option value="expense">Despesa</option><option value="income">Receita</option><option value="saving">Reforço de poupança</option><option value="investment">Investimento</option></select></label>}
+        {value('kind')==='expense'&&<label>Tipo de despesa<select className="select" value={value('variable')||'false'} onChange={e=>set('variable',e.target.value)}>
           <option value="false">Despesa de valor definido</option><option value="true">Despesa com várias compras</option>
         </select><small>{value('variable')==='true'?'Registe cada compra ou atualize o total gasto, por exemplo em Comida.':'Pode registar um pagamento único ou pagar em prestações.'}</small></label>}
-        {!modal.target&&!modal.id&&['expense','income'].includes(value('kind'))&&<label>Estado do registo<select value={value('when')||'pending'} onChange={e=>set('when',e.target.value)}>
+        {!modal.target&&!modal.id&&['expense','income'].includes(value('kind'))&&<label>Estado do registo<select className="select" value={value('when')||'pending'} onChange={e=>set('when',e.target.value)}>
           <option value="pending">{value('kind')==='income'?'Ainda espero receber':'Ainda por pagar'}</option>
           <option value="done">{value('kind')==='income'?'Já recebi':'Já paguei'}</option>
         </select></label>}
@@ -1180,7 +1209,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
       {modal.kind==='save'&&reserveForm&&<>
         {modal.fromExpenseRemainder&&<p role="status">Despesa registada. Confirme o reforço quando o tiver efetuado no banco.</p>}
         <p><strong>{reserveLabel(reserveForm)}</strong> · Poupança em {nameOf(reserveForm.accountId)}</p>
-        {!savingFromPlan&&<label>Tipo de reforço<select value={value('savingMode')} onChange={e=>{set('savingMode',e.target.value);set('amount',e.target.value==='goal'?inputMoney(goalRemaining):'');if(e.target.value==='goal'&&goalForSaving)set('source',aid(goalForSaving.accountId));}}>
+        {!savingFromPlan&&<label>Tipo de reforço<select className="select" value={value('savingMode')} onChange={e=>{set('savingMode',e.target.value);set('amount',e.target.value==='goal'?inputMoney(goalRemaining):'');if(e.target.value==='goal'&&goalForSaving)set('source',aid(goalForSaving.accountId));}}>
           {openGoals.length>0&&<option value="goal">Poupar para o objetivo do mês</option>}
           <option value="extra">Reforço extra</option>
         </select></label>}
@@ -1225,7 +1254,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
         {linkTarget&&<p className="preview"><strong>{linkTarget.name}</strong><br/>{nameOf(linkTarget.accountId)} · {money(linkTarget.plan)} previstos</p>}
         <p>A associação usa a despesa selecionada. O plano e os saldos mantêm os mesmos valores.</p>
       </>}
-      {modal.kind==='recurring'&&<>{nameField}<div className="form-two">{dateField}<label>Periodicidade<select value={value('frequency')} onChange={e=>set('frequency',e.target.value)}><option value="monthly">Mensal</option><option value="annual">Anual</option></select></label></div>
+      {modal.kind==='recurring'&&<>{nameField}<div className="form-two">{dateField}<label>Periodicidade<select className="select" value={value('frequency')} onChange={e=>set('frequency',e.target.value)}><option value="monthly">Mensal</option><option value="annual">Anual</option></select></label></div>
         {amountField('Montante previsto (€) · opcional',false)}{accountField}{reserveSelect}
         <label className="checkbox"><input type="checkbox" checked={value('active')==='true'} onChange={e=>set('active',e.target.checked?'true':'false')}/>Gerar lembretes nos novos meses</label>
         <div className="advance-reminder-fields">
@@ -1268,11 +1297,23 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing}:{s
         </>;
       })()}
       {modal.kind==='category'&&nameField}
-      {modal.kind==='account'&&<>{nameField}<label>Cor de identificação<input type="color" value={value('color')} onChange={e=>set('color',e.target.value)}/></label></>}
+      {modal.kind==='account'&&<>{nameField}<div className="color-picker-group" role="group" aria-labelledby="account-color-label">
+        <span id="account-color-label" className="color-picker-label">Cor de identificação</span>
+        <div className="color-swatches">
+          {(accountColorPalette.some(item=>item.hex.toLowerCase()===value('color').toLowerCase())||!isReadableAccountColor(value('color'))
+            ?accountColorPalette
+            :[{hex:value('color'),name:'Cor atual'},...accountColorPalette]
+          ).map(item=>{
+            const selected=value('color').toLowerCase()===item.hex.toLowerCase();
+            return <button key={item.hex} type="button" className="color-swatch" style={{backgroundColor:item.hex}} aria-label={item.name} title={item.name} aria-pressed={selected} onClick={()=>set('color',item.hex)}>{selected&&<Icon name="check" size={16}/>}</button>;
+          })}
+        </div>
+        {fieldError('COLOR')}
+      </div></>}
       {error&&!fieldCode&&<div id="form-error" role="alert" className="form-error"><p>{error}</p>
 
       </div>}
-    </div><div className="dialog-footer">{modal.kind==='deleteReserve'&&!canDeleteReserve(s,modal.id!)?<button type="button" className="button" onClick={close}>Fechar</button>:<><button type="button" className="button" onClick={close}>{modal.optionalGoal?'Agora não':'Cancelar'}</button><button className={`button ${modal.kind==='deleteAccount'||modal.kind==='deleteReserve'?'danger':'primary'}`} type="submit" disabled={conflict||store.outdated||modal.kind==='link'&&!linkTarget}>{modal.kind==='deleteAccount'||modal.kind==='deleteReserve'?'Eliminar definitivamente':modal.kind==='month'?'Abrir mês':missingBalances.length?'Confirmar saldos e registo':modal.kind==='payment'?'Confirmar registo':'Confirmar'}</button></>}</div></fieldset></form>}</Dialog>}
+    </fieldset></div><div className="dialog-footer">{modal.kind==='deleteReserve'&&!canDeleteReserve(s,modal.id!)?<button type="button" className="button" disabled={busy} onClick={close}>Fechar</button>:<><button type="button" className="button" disabled={busy} onClick={close}>{modal.optionalGoal?'Agora não':'Cancelar'}</button><button className={`button ${modal.kind==='deleteAccount'||modal.kind==='deleteReserve'?'danger':'primary'}`} type="submit" disabled={writeBlocked||conflict||store.outdated||(modal.kind==='link'&&!linkTarget)}>{modal.kind==='deleteAccount'||modal.kind==='deleteReserve'?'Eliminar definitivamente':modal.kind==='month'?'Abrir mês':missingBalances.length?'Confirmar saldos e registo':modal.kind==='payment'?'Confirmar registo':'Confirmar'}</button></>}</div></form>}</Dialog>}
   </div>;
 
   function history(source?:string,lineId?:string,accountHistory=false) {

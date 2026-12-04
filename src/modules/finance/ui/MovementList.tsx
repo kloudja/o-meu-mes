@@ -6,10 +6,10 @@ import type { Line, Month } from '@/modules/finance/domain/model';
 import { defaultMovementView, MovementFilters, type MovementView } from './MovementFilters';
 
 type Column='name'|'plan'|'realized'|'pending';
-export function MovementList({lines,month,base,categoryOf,bankOf,dateOf,renderRow,empty,view}: {
+export function MovementList({lines,month,base,categoryOf,bankOf,dateOf,renderRow,empty,view,headingLevel=3}: {
   lines:Line[];month:Month;base:boolean;categoryOf:(line:Line)=>string|undefined;bankOf:(line:Line)=>string|undefined;
   dateOf:(line:Line)=>string|undefined;renderRow:(line:Line)=>ReactNode;empty:ReactNode;
-  view?:{value:MovementView;onChange:(next:MovementView)=>void};
+  view?:{value:MovementView;onChange:(next:MovementView)=>void};headingLevel?:2|3;
 }){
   const [ownView,setOwnView]=useState(defaultMovementView);
   const activeView=view?.value??ownView;
@@ -39,6 +39,7 @@ export function MovementList({lines,month,base,categoryOf,bankOf,dateOf,renderRo
   }
   const orderedGroups=[...groups].sort(([a],[b])=>Number(!a)-Number(!b)||compareNames(a,b));
   const groupLabel=(key:string)=>key?(group==='date'?dateLabel(key):key):group==='category'?'Sem categoria':group==='bank'?'Sem banco':'Sem data';
+  const GroupHeading=headingLevel===2?'h2':'h3';
   return <div className="line-list">
     {!view&&lines.length>0&&<div className="movement-options"><MovementFilters value={ownView} onApply={setOwnView} base={base}/></div>}
     <div className={`list-columns movement-columns${base?' base-columns':''}`}>
@@ -54,7 +55,7 @@ export function MovementList({lines,month,base,categoryOf,bankOf,dateOf,renderRo
     </div>
     {!lines.length&&empty}
     {orderedGroups.map(([key,rows])=><Fragment key={key}>
-      {group!=='none'&&<h3 className="movement-group">{groupLabel(key)}</h3>}{rows.map(renderRow)}
+      {group!=='none'&&<GroupHeading className="movement-group">{groupLabel(key)}</GroupHeading>}{rows.map(renderRow)}
     </Fragment>)}
   </div>;
 }

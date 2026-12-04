@@ -134,6 +134,7 @@ export function SharingPanel({
       {!view &&
         (error ? (
           <button
+            type="button"
             className="button"
             onClick={() => {
               setError('');
@@ -174,16 +175,28 @@ export function SharingPanel({
                       onSubmit={(e) => submit(e, 'role', 'Papel atualizado.')}
                     >
                       <input type="hidden" name="memberId" value={member.id} />
-                      <select name="role" aria-label={'Papel de ' + member.name} defaultValue={member.role}>
+                      <select
+                        className="select"
+                        name="role"
+                        aria-label={'Papel de ' + member.name}
+                        defaultValue={member.role}
+                      >
                         <option value="editor">Editor</option>
                         <option value="reader">Leitor</option>
                       </select>
-                      <button type="submit" className="button small" disabled={busy}>
+                      <button
+                        type="submit"
+                        className="button small"
+                        aria-label={`Guardar papel de ${member.name}`}
+                        disabled={busy}
+                      >
                         Guardar papel
                       </button>
                     </form>
                     <button
+                      type="button"
                       className="text-button danger"
+                      aria-label={`Remover acesso de ${member.name}`}
                       disabled={busy}
                       onClick={() => setPendingRemoval(member.id)}
                     >
@@ -196,6 +209,7 @@ export function SharingPanel({
                     <p>{member.name} deixa de ter acesso a este espaço e ao seu histórico.</p>
                     <div className="auth-actions">
                       <button
+                        type="button"
                         className="button danger"
                         disabled={busy}
                         onClick={() =>
@@ -204,7 +218,7 @@ export function SharingPanel({
                       >
                         Confirmar remoção
                       </button>
-                      <button className="text-button" onClick={() => setPendingRemoval(null)}>
+                      <button type="button" className="text-button" onClick={() => setPendingRemoval(null)}>
                         Cancelar
                       </button>
                     </div>
@@ -246,12 +260,12 @@ export function SharingPanel({
                 )}
                 <label>
                   Papel no convite
-                  <select name="role" defaultValue="reader">
+                  <select className="select" name="role" defaultValue="reader">
                     <option value="reader">Leitor · consulta e histórico</option>
                     <option value="editor">Editor · consulta e registo</option>
                   </select>
                 </label>
-                <button className="button primary" disabled={busy}>
+                <button type="submit" className="button primary" disabled={busy}>
                   Gerar código
                 </button>
               </form>
@@ -263,11 +277,11 @@ export function SharingPanel({
                   <InviteText key={issued.id} invite={issued} onClose={() => setIssued(null)} />
                 </div>
               )}
-              <h3>Convites ativos</h3>
+              <h3 id={label + '-invites'}>Convites ativos</h3>
               {view.invites.length === 0 ? (
                 <p>Sem convites ativos.</p>
               ) : (
-                <ul className="share-list">
+                <ul className="share-list" role="list" aria-labelledby={label + '-invites'}>
                   {view.invites.map((i) => (
                     <li key={i.id}>
                       <div>
@@ -278,7 +292,9 @@ export function SharingPanel({
                       </div>
                       <div className="auth-actions">
                         <button
+                          type="button"
                           className="text-button"
+                          aria-label={`Gerar novo código para ${i.email}`}
                           disabled={busy}
                           onClick={() =>
                             void change(
@@ -290,7 +306,9 @@ export function SharingPanel({
                           Gerar novo código
                         </button>
                         <button
+                          type="button"
                           className="text-button danger"
+                          aria-label={`Revogar convite de ${i.email}`}
                           disabled={busy}
                           onClick={() => void change({ action: 'revoke', id: i.id }, 'Convite revogado.')}
                         >
@@ -342,7 +360,7 @@ export function SharingPanel({
                             {fields.otp}
                           </small>
                         )}
-                        <button className="button" disabled={busy}>
+                        <button type="submit" className="button" disabled={busy}>
                           Confirmar cancelamento
                         </button>
                       </form>
@@ -350,6 +368,7 @@ export function SharingPanel({
                   ) : (
                     <div className="auth-actions">
                       <button
+                        type="button"
                         className="button primary"
                         disabled={busy}
                         onClick={() =>
@@ -362,6 +381,7 @@ export function SharingPanel({
                         Aceitar propriedade
                       </button>
                       <button
+                        type="button"
                         className="button"
                         disabled={busy}
                         onClick={() =>
@@ -385,7 +405,7 @@ export function SharingPanel({
                   >
                     <label>
                       Novo proprietário
-                      <select name="memberId" required defaultValue="">
+                      <select className="select" name="memberId" required defaultValue="">
                         <option value="">Escolhe um membro</option>
                         {view.members
                           .filter((m) => m.role !== 'owner')
@@ -417,7 +437,7 @@ export function SharingPanel({
                         {fields.otp}
                       </small>
                     )}
-                    <button className="button primary" disabled={busy}>
+                    <button type="submit" className="button primary" disabled={busy}>
                       Confirmar proposta
                     </button>
                   </form>
@@ -430,6 +450,7 @@ export function SharingPanel({
               <summary>Sair do espaço</summary>
               <p>Ao saíres, perdes o acesso ao espaço e ao seu histórico.</p>
               <button
+                type="button"
                 className="button danger"
                 disabled={busy}
                 onClick={() => void change({ action: 'leave' }, 'Saíste do espaço.')}

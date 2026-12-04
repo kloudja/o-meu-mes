@@ -31,7 +31,7 @@ export function AccountFunding(props:Props){
       <div><h2>Dinheiro necessário em cada conta</h2><p>Veja as transferências para repor pagamentos feitos por outra conta e cobrir os compromissos do mês.</p>
         {reimbursements.length>0&&<p className="funding-reimbursements">Pagamentos por outra conta · {money(sum(reimbursements.map(row=>row.amount)))} por repor</p>}
       </div>
-      <button id="funding-launch" className="button primary" disabled={props.disabled} onClick={()=>props.onOpenChange(true)}>
+      <button type="button" id="funding-launch" className="button primary" disabled={props.disabled} onClick={()=>props.onOpenChange(true)}>
         <Icon name="transfer" size={17}/><span>Quanto transferir para cada conta</span><strong className="funding-button-amount">{amount}</strong>
       </button>
     </section>
@@ -110,7 +110,7 @@ function FundingReview({memory,space,month,report,onOpenChange,busy,uncertain,re
       {stale&&!uncertain&&<div ref={reviewAlert} className="warning" role="alert">
         <p>{!sameMonth?'O mês mudou.':changed?'As origens, os destinos ou os montantes sugeridos mudaram desde a revisão.':error?.code==='CONFLICT'||error?.code==='BATCH_CHANGED'?error.message:'Os dados foram atualizados desde a revisão.'} A lista abaixo é a que reviu. Reveja a nova lista ou prepare individualmente o que já fez no banco.</p>
         {altered&&<p>{altered.next.source.name} → {altered.next.destination.name}: de {money(altered.previous.amount)} para {money(altered.next.amount)}.</p>}
-        <button ref={reviewButton} className="button" disabled={reviewBlocked} onClick={reviewAgain}>Rever nova lista</button>
+        <button type="button" ref={reviewButton} className="button" disabled={reviewBlocked} onClick={reviewAgain}>Rever nova lista</button>
       </div>}
       <section className="funding-routes" aria-label="Transferências sugeridas">
         <h3>Transferências sugeridas</h3>
@@ -122,13 +122,13 @@ function FundingReview({memory,space,month,report,onOpenChange,busy,uncertain,re
             {repayment&&toReimburse>0&&<><p>Reposição de pagamentos</p><PaymentReasons reasons={repayment.reasons} limit={toReimburse}/></>}
             {route.amount>toReimburse&&<p>{money(route.amount-toReimburse)} para compromissos por realizar</p>}
           </div>
-          <button className="button small" disabled={writeBlocked||!sameMonth} onClick={()=>{onOpenChange(false);onPrepare(route.destination,route.amount,route.source,date);}}>Preparar esta transferência</button>
+          <button type="button" className="button small" disabled={writeBlocked||!sameMonth} onClick={()=>{onOpenChange(false);onPrepare(route.destination,route.amount,route.source,date);}}>Preparar esta transferência</button>
         </article>;})}
         {!suggestions.length&&<p>Não há transferências a sugerir entre contas à ordem.</p>}
       </section>
       {reimbursements.length>0&&<details className="funding-payment-details">
         <summary>Detalhe dos pagamentos por outra conta</summary>
-        <dl>{reimbursements.map(row=><div key={JSON.stringify([row.source.id,row.destination.id])}>
+        <dl className="kv-list">{reimbursements.map(row=><div key={JSON.stringify([row.source.id,row.destination.id])}>
           <dt>{row.source.name} → {row.destination.name}</dt><dd>{money(row.amount)} por repor</dd>
           <dd className="payment-reason-details"><PaymentReasons reasons={row.reasons}/></dd>
           {row.suggested<row.amount&&<small>{money(row.amount-row.suggested)} sem transferência sugerida</small>}
@@ -147,7 +147,7 @@ function FundingReview({memory,space,month,report,onOpenChange,busy,uncertain,re
           onChange={day=>{setDate(day);if(dateError)setError(null);}} invalid={dateError}
           describedBy={dateError?'batch-date-error':undefined}
           error={dateError&&<span id="batch-date-error" className="inline-error" role="alert">{error.message}</span>}/>
-        <button className="button primary" disabled={writeBlocked||stale}><Icon name="check" size={17}/>{routes.length===1?'Registar 1 transferência já efetuada':`Registar ${routes.length} transferências já efetuadas`}</button>
+        <button type="submit" className="button primary" disabled={writeBlocked||stale}><Icon name="check" size={17}/>{routes.length===1?'Registar 1 transferência já efetuada':`Registar ${routes.length} transferências já efetuadas`}</button>
       </form>}
       {busy&&<p role="status">A confirmar gravação local…</p>}
       {uncertain&&<div className="callout" role="alert"><p>Resposta por confirmar. Consulte o resultado antes de iniciar outro registo.</p><button type="button" className="button" disabled={busy} onClick={async()=>{try{if(await retry?.())onOpenChange(false);}catch(e){await failed(e);}}}>Verificar confirmação</button></div>}

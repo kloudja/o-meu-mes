@@ -154,7 +154,7 @@ for (const width of [1366, 390]) {
       await guestPage.getByRole('button', { name: 'Registar', exact: true }).first().click();
       await expect(guestPage.getByRole('dialog')).toBeVisible();
       await expect(panel.getByText('Espaço partilhado', { exact: false }).first()).toBeVisible();
-      await panel.getByLabel('Papel de Bruno Sintético').selectOption('reader');
+      await panel.getByLabel('Papel de Bruno Sintético', { exact: true }).selectOption('reader');
       await panel.getByRole('button', { name: 'Guardar papel' }).click();
       await expect(guestPage.getByText('O teu papel mudou para leitor.', { exact: false })).toBeVisible({
         timeout: 12_000,

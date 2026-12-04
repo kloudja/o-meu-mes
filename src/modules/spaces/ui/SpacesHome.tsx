@@ -178,45 +178,40 @@ export function SpacesHome({
       {current.role === 'owner' && <ExportSpace account={owner} space={current.id} />}
     </>
   );
-  return (
+  const spaceControls = (
+    <div className="space-context">
+      <label>
+        <span className="space-select-label">Espaço</span>
+        <select
+          className="select"
+          title={spaces?.find((s) => s.id === selected)?.name}
+          aria-label="Espaço"
+          disabled={spaces === null}
+          value={adding ? 'new' : selected}
+          onChange={(e) => choose(e.target.value)}
+        >
+          {!selected && <option value="">{spaces?.length ? 'Escolher espaço…' : 'Sem espaços'}</option>}
+          {spaces?.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+          <option value="new">Criar espaço…</option>
+        </select>
+      </label>
+      <button
+        type="button"
+        className="space-avatar"
+        aria-label="Definições do utilizador"
+        title={name}
+        onClick={profile}
+      >
+        {initials}
+      </button>
+    </div>
+  );
+  const spaceNotices = (
     <>
-      <a className="skip-link" href="#main">
-        Saltar para o conteúdo
-      </a>
-      <header className="space-bar">
-        <div className="space-brand">
-          <img src="/icon.svg" width="30" height="30" alt="" />
-          <span>O meu mês</span>
-        </div>
-        <div className="space-context">
-          <label>
-            Espaço
-            <select
-              title={spaces?.find((s) => s.id === selected)?.name}
-              aria-label="Espaço"
-              disabled={spaces === null}
-              value={adding ? 'new' : selected}
-              onChange={(e) => choose(e.target.value)}
-            >
-              {!selected && <option value="">{spaces?.length ? 'Escolher espaço…' : 'Sem espaços'}</option>}
-              {spaces?.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-              <option value="new">Criar espaço…</option>
-            </select>
-          </label>
-          <button
-            className="space-avatar"
-            aria-label="Definições do utilizador"
-            title={name}
-            onClick={profile}
-          >
-            {initials}
-          </button>
-        </div>
-      </header>
       {current?.delete_due && (
         <p role="status" className="space-access-notice">
           Eliminação pendente. Espaço só de leitura até {new Date(current.delete_due).toLocaleString('pt-PT')}
@@ -228,80 +223,118 @@ export function SpacesHome({
           {accessNotice}
         </p>
       )}
+    </>
+  );
+  const preWorkspaceHeader = (
+    <>
+      <header className="space-bar">
+        <div className="space-brand">
+          <img src="/icon.svg" width="30" height="30" alt="" />
+          <span>O meu mês</span>
+        </div>
+        {spaceControls}
+      </header>
+      {spaceNotices}
+    </>
+  );
+  return (
+    <>
+      <a className="skip-link" href="#main">
+        Saltar para o conteúdo
+      </a>
       {spaces === null ? (
-        <main id="main" tabIndex={-1} className="auth-main">
-          <p role="status">{error || 'A consultar os espaços…'}</p>
-          {error && (
-            <button className="button" onClick={() => void list()}>
-              Tentar novamente
-            </button>
-          )}
-        </main>
+        <>
+          {preWorkspaceHeader}
+          <main id="main" tabIndex={-1} className="auth-main">
+            <p role={error ? 'alert' : 'status'}>{error || 'A consultar os espaços…'}</p>
+            {error && (
+              <button type="button" className="button" onClick={() => void list()}>
+                Tentar novamente
+              </button>
+            )}
+          </main>
+        </>
       ) : !spaces.length || adding ? (
-        <main id="main" tabIndex={-1} className="auth-main">
-          <section className="auth-card">
-            <h1>{spaces.length ? 'Criar espaço' : 'Sem espaços'}</h1>
-            <p>Cria um espaço privado para organizar as tuas contas e os teus meses em euros.</p>
-            {!spaces.length && (
-              <button className="text-button" onClick={profile}>
-                Aceitar convite nas definições da conta
-              </button>
-            )}
-            <form
-              className="auth-form"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void create();
-              }}
-            >
-              <label>
-                Nome do espaço
-                <input
-                  required
-                  maxLength={80}
-                  value={label}
-                  aria-invalid={!!error}
-                  aria-describedby={error ? 'space-error' : undefined}
-                  onChange={(e) => {
-                    setLabel(e.target.value);
-                    intent.current = '';
-                    setError('');
-                  }}
-                  disabled={busy}
-                />
-              </label>
-              <fieldset>
-                <legend>Como queres começar?</legend>
-                <label className="space-choice">
-                  <input type="radio" checked={!configure} onChange={() => setConfigure(false)} />
-                  Começar rapidamente
-                </label>
-                <label className="space-choice">
-                  <input type="radio" checked={configure} onChange={() => setConfigure(true)} />
-                  Configurar agora
-                </label>
-                {configure && (
-                  <small>
-                    Depois de escolheres o primeiro mês, podes definir as contas e categorias do espaço.
-                  </small>
-                )}
-              </fieldset>
-              {error && (
-                <p id="space-error" role="alert">
-                  {error}
-                </p>
+        <>
+          {preWorkspaceHeader}
+          <main id="main" tabIndex={-1} className="auth-main">
+            <section className="auth-card">
+              <h1>{spaces.length ? 'Criar espaço' : 'Sem espaços'}</h1>
+              <p>Cria um espaço privado para organizar as tuas contas e os teus meses em euros.</p>
+              {!spaces.length && (
+                <button type="button" className="text-button" onClick={profile}>
+                  Aceitar convite nas definições da conta
+                </button>
               )}
-              <button className="button primary" disabled={busy}>
-                Criar espaço
-              </button>
-            </form>
-            {adding && spaces.length > 0 && (
-              <button className="text-button" onClick={() => choose(selected)}>
-                Voltar ao espaço
-              </button>
-            )}
-          </section>
-        </main>
+              <form
+                className="auth-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void create();
+                }}
+              >
+                <label>
+                  Nome do espaço
+                  <input
+                    required
+                    maxLength={80}
+                    value={label}
+                    aria-invalid={!!error}
+                    aria-describedby={error ? 'space-error' : undefined}
+                    onChange={(e) => {
+                      setLabel(e.target.value);
+                      intent.current = '';
+                      setError('');
+                    }}
+                    disabled={busy}
+                  />
+                </label>
+                <fieldset>
+                  <legend>Como queres começar?</legend>
+                  <label className="space-choice">
+                    <input
+                      type="radio"
+                      name="start-mode"
+                      value="quick"
+                      checked={!configure}
+                      onChange={() => setConfigure(false)}
+                    />
+                    Começar rapidamente
+                  </label>
+                  <label className="space-choice">
+                    <input
+                      type="radio"
+                      name="start-mode"
+                      value="configure"
+                      checked={configure}
+                      onChange={() => setConfigure(true)}
+                    />
+                    Configurar agora
+                  </label>
+                  {configure && (
+                    <small>
+                      Depois de escolheres o primeiro mês, abrimos as Definições para configurares as contas e
+                      a partilha (podes gerir as categorias no ecrã Categorias).
+                    </small>
+                  )}
+                </fieldset>
+                {error && (
+                  <p id="space-error" role="alert">
+                    {error}
+                  </p>
+                )}
+                <button type="submit" className="button primary" disabled={busy}>
+                  Criar espaço
+                </button>
+              </form>
+              {adding && spaces.length > 0 && (
+                <button type="button" className="text-button" onClick={() => choose(selected)}>
+                  Voltar ao espaço
+                </button>
+              )}
+            </section>
+          </main>
+        </>
       ) : current ? (
         <FinanceApp
           key={current.id + ':' + current.role + ':' + !!current.delete_due}
@@ -311,14 +344,19 @@ export function SpacesHome({
           readOnly={current.role === 'reader' || !!current.delete_due}
           shared={!!current.shared}
           sharing={sharing}
+          spaceControls={spaceControls}
+          notices={spaceNotices}
         />
       ) : (
-        <main id="main" tabIndex={-1} className="auth-main">
-          <section className="auth-card">
-            <h1>Escolher espaço</h1>
-            <p>Escolhe no seletor o espaço que queres abrir.</p>
-          </section>
-        </main>
+        <>
+          {preWorkspaceHeader}
+          <main id="main" tabIndex={-1} className="auth-main">
+            <section className="auth-card">
+              <h1>Escolher espaço</h1>
+              <p>Escolhe no seletor o espaço que queres abrir.</p>
+            </section>
+          </main>
+        </>
       )}
     </>
   );

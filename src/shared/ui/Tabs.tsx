@@ -14,6 +14,7 @@ export function Tabs<T extends string>({ options, selected, onSelect, label, pan
     <div className={className} role="tablist" aria-label={label}>
       {options.map(({ id, label, count }, index) => (
         <button
+          type="button"
           role="tab"
           key={id}
           id={`tab-${id}`}

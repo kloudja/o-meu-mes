@@ -13,7 +13,7 @@ for (const width of [1366, 390]) {
       const originalName = 'Manutenção sintética';
       const newName = 'Oficina sintética';
       const expense = 'Revisão sintética';
-      const navigation = page.getByRole('navigation', { name: 'Navegação principal' });
+      const navigation = page.getByRole('navigation', { name: /^Navegação principal/ });
       const categoryNav = navigation.getByRole('button', { name: 'Categorias', exact: true });
       const menu = page.getByRole('button', { name: 'Menu', exact: true });
       const catalog = page.getByRole('region', { name: 'Catálogo de categorias' });

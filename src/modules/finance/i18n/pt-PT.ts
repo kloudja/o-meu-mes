@@ -8,16 +8,30 @@ export type Screen =
   | 'recurring'
   | 'base'
   | 'settings';
-export const navigation: { id: Screen; label: string; icon: string }[] = [
-  { id: 'month', label: 'Mês', icon: 'month' },
-  { id: 'plan', label: 'Plano e movimentos', icon: 'base' },
-  { id: 'accounts', label: 'Contas', icon: 'accounts' },
-  { id: 'savings', label: 'Poupanças', icon: 'savings' },
-  { id: 'categories', label: 'Categorias', icon: 'categories' },
-  { id: 'recurring', label: 'Pagamentos recorrentes', icon: 'recurring' },
-  { id: 'base', label: 'Modelo Base', icon: 'base' },
-  { id: 'settings', label: 'Definições', icon: 'settings' },
+export type NavItem = { id: Screen; label: string; icon: string };
+export const navigationGroups: { id: 'month' | 'config'; label: string; items: NavItem[] }[] = [
+  {
+    id: 'month',
+    label: 'Este mês',
+    items: [
+      { id: 'month', label: 'Mês', icon: 'month' },
+      { id: 'plan', label: 'Plano e movimentos', icon: 'plan' },
+      { id: 'accounts', label: 'Contas', icon: 'accounts' },
+      { id: 'savings', label: 'Poupanças', icon: 'savings' },
+    ],
+  },
+  {
+    id: 'config',
+    label: 'Configuração',
+    items: [
+      { id: 'recurring', label: 'Pagamentos recorrentes', icon: 'recurring' },
+      { id: 'base', label: 'Modelo Base', icon: 'base' },
+      { id: 'categories', label: 'Categorias', icon: 'categories' },
+      { id: 'settings', label: 'Definições', icon: 'settings' },
+    ],
+  },
 ];
+export const navigation: NavItem[] = navigationGroups.flatMap((group) => group.items);
 export const kindLabel: Record<Kind, string> = {
   expense: 'Despesas',
   income: 'Receitas mensais',

@@ -5,7 +5,6 @@
 !pnpm-workspace.yaml
 !next.config.ts
 !tsconfig.json
-!postcss.config.mjs
 !src/
 !src/**
 !scripts/

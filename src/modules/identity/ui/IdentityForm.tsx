@@ -184,6 +184,7 @@ export function IdentityForm({
             <label htmlFor="country">País de residência</label>
             <select
               id="country"
+              className="select"
               name="country"
               autoComplete="country"
               defaultValue=""

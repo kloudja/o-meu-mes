@@ -162,7 +162,7 @@ export function DateField({
           <div className="calendar-content">
             <div className="calendar-heading">
               {!period && <div>{changeMonth(-12, 'Ano anterior', true)}{changeMonth(-1, 'Mês anterior', true)}</div>}
-              <h3 id={`${id}-month`} aria-live="polite">{monthLabel(month)}</h3>
+              <h2 id={`${id}-month`} aria-live="polite">{monthLabel(month)}</h2>
               {!period && <div>{changeMonth(1, 'Mês seguinte')}{changeMonth(12, 'Ano seguinte')}</div>}
             </div>
             <table role="grid" aria-labelledby={`${id}-month`} onKeyDown={navigate}>

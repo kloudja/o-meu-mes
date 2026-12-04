@@ -44,7 +44,7 @@ export function MonthFunding({month,report,reserveLabel,reserveWarningText,onRev
     <div className="month-funding-heading">
       <h2 id="month-funding-title">O que rever neste mês</h2>
       {(shortages.length>0||unknown.length>0||reimbursements.length>0||unassigned.length>0)&&
-        <button className="text-button" onClick={onReviewTransfers}>Ver transferências sugeridas em Contas<Icon name="arrow" size={16}/></button>}
+        <button type="button" className="text-button" onClick={onReviewTransfers}>Ver transferências sugeridas em Contas<Icon name="arrow" size={16}/></button>}
     </div>
 
     {reimbursements.length>0?<section className="month-funding-block" aria-labelledby="month-reimbursements">
@@ -58,7 +58,7 @@ export function MonthFunding({month,report,reserveLabel,reserveWarningText,onRev
         <ul className="month-funding-list">
           {reimbursements.map(row=><li key={JSON.stringify([row.source.id,row.destination.id])}>
             <div className="month-funding-row">
-              <h4>{row.source.name} → {row.destination.name}</h4>
+              <h3>{row.source.name} → {row.destination.name}</h3>
               <strong className="funding-figure">{money(row.amount)} por repor</strong>
             </div>
             <PaymentReasons reasons={row.reasons} dates={dates}/>
@@ -123,7 +123,7 @@ export function MonthFunding({month,report,reserveLabel,reserveWarningText,onRev
             <p>{reserveWarningText(row)}</p>
             {row.missing!==null&&<p>Saldo da poupança: {money(row.current)} · Despesas por pagar: {money(row.required)}.</p>}
           </div>
-          <button className="text-button" onClick={()=>onOpenReserve(row.reserve.id)}>Ver Poupanças<Icon name="arrow" size={15}/></button>
+          <button type="button" className="text-button" onClick={()=>onOpenReserve(row.reserve.id)}>Ver Poupanças<Icon name="arrow" size={15}/></button>
         </div>
       </li>)}</ul>
     </section>}

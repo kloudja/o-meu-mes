@@ -7,7 +7,7 @@ import { recordedAt } from './MovementNotices';
 export function HistoryDisclosure({ title, children }: { title: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+    <details className="disclosure" onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>{title}</summary>
       {open && children}
     </details>
@@ -123,6 +123,7 @@ export function MovementHistory({
         <label className="account-history-order">
           Ordenar por
           <select
+            className="select"
             value={order}
             onChange={(e) => {
               setOrder(e.target.value === 'registration' ? 'registration' : 'movement');
@@ -138,7 +139,7 @@ export function MovementHistory({
         {details.url === url && details.error && (
           <p role="alert">
             Falha ao consultar o histórico.{' '}
-            <button type="button" onClick={() => setAttempt((n) => n + 1)}>
+            <button type="button" className="text-button" onClick={() => setAttempt((n) => n + 1)}>
               Tentar novamente
             </button>
           </p>
@@ -236,7 +237,7 @@ export function MovementHistory({
                 {e.savingParentId && <small>{money(e.amount)} associados · Sem alteração aos saldos</small>}
                 {isAmountUpdate && (
                   <>
-                    <dl className="history-amounts">
+                    <dl className="kv-list history-amounts">
                       <div>
                         <dt>Montante anterior</dt>
                         <dd>
