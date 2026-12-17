@@ -13,6 +13,7 @@
 1. `docs/REQUISITOS.md`.
 2. `docs/PLANO.md`.
 3. O prompt da fase em execução.
+4. `prompts/BACKLOG_MELHORIAS_E_CORRECOES.md` (estado atual do projeto, tarefas concluídas e pendentes sincronizadas entre dispositivos).
 
 Consultar a documentação oficial das dependências quando a versão ou API exigir verificação. Reutilizar a estrutura existente antes de instalar ou substituir bibliotecas.
 
@@ -26,7 +27,8 @@ Consultar a documentação oficial das dependências quando a versão ou API exi
 ## Git e CI
 
 - O repositório é público, com `master` como ramo principal e `origin` como remoto. Commits diretos em `master` são intencionais. Ramos de trabalho e pull requests são opcionais.
-- Usar cada conversa como candidata a um único commit coerente. No início, verificar `git status --short` e distinguir alterações anteriores das da conversa. Preservar trabalho existente e evitar misturar alterações de assuntos diferentes.
+- Usar cada conversa como candidata a um único commit coerente. No início, verificar `git status --short`, fazer `git fetch origin` e confirmar que `master` está alinhado com `origin/master` (se estiver atrás, atualizar primeiro com `git pull --ff-only origin master` ou coordenar com o utilizador para evitar conflitos entre computadores). Preservar trabalho existente e evitar misturar alterações de assuntos diferentes.
+- Sempre que uma frente, tarefa, correção ou operação de VPS/host for concluída (ou encerrada), atualizar `prompts/BACKLOG_MELHORIAS_E_CORRECOES.md` (estado, data, commit e pendências restantes) para que o outro dispositivo receba o estado real após `git pull`. Manter esse ficheiro sanitizado para repositório público (sem caminhos locais pessoais, credenciais, IPs/dados privados ou referências a ferramentas/subscrições privadas).
 - Implementar localmente, correr as verificações relevantes e entregar as alterações no diretório de trabalho para revisão e teste manual. Indicar os ficheiros afetados e como desfazer só as alterações da conversa. Se um ficheiro tiver alterações anteriores, preservar essas alterações ao desfazer.
 - Só fazer commit, push, merge, publicação ou deployment manual mediante instrução explícita do utilizador para essa ação. Um push para `master` inicia automaticamente a CI.
 - Rever o conteúdo a publicar. Bases, backups, exportações, credenciais, configurações domésticas e documentação privada ficam locais.
