@@ -47,13 +47,13 @@ Este documento consolida:
 | Frente / Item | Tarefas incluídas | Foco | Estado atual | Ordem / notas |
 |---|---|---|---|---|
 | **G1** | `OMM-001` + `OMM-002` + `T03` | Domínio financeiro, despesas por poupanças, edição/migração de banco e eliminação de objetos `Poupança` (`Reserve`) e invariantes | ✅ **Concluída** (`9172003`, 02/12/2026) | Em `origin/master` e produção |
-| **G2** | `T01` + `T02` | Segurança em produção (rate-limit por IP, quota de email), contenção SQLite (`guardRegistry` + Argon2id) e recuperação de backups | ✅ **Concluída no código** (`583baaa`, 02/12/2026) · ⚠️ **falta aplicar Caddy na VPS (`VPS-OPS`)** | Requer atualização manual Caddy na VPS |
-| **G3** | `T07` + `T08` + `T09` | Resiliência de email Brevo, logging estruturado, scripts de deploy/backup/Docker, `.dockerignore` e hardening auth/CSP | ✅ **Concluída no código** (`df692f2`, 03/12/2026) · ⚠️ **falta instalar scripts na VPS (`VPS-OPS`)** | Requer atualização manual de `/usr/local/sbin/*` na VPS |
+| **G2** | `T01` + `T02` | Segurança em produção (rate-limit por IP, quota de email), contenção SQLite (`guardRegistry` + Argon2id) e recuperação de backups | ✅ **Concluída** (`583baaa`, 02/12/2026; Caddy aplicado na VPS em 17/12/2026) | Em `origin/master` e VPS |
+| **G3** | `T07` + `T08` + `T09` | Resiliência de email Brevo, logging estruturado, scripts de deploy/backup/Docker, `.dockerignore` e hardening auth/CSP | ✅ **Concluída** (`df692f2`, 03/12/2026; scripts instalados na VPS em 17/12/2026) | Em `origin/master` e VPS |
 | **G4** | `T04` + `T05` + `T06` | Bugs críticos de estado frontend, perda silenciosa de erros, `Choice` combobox, `MonthField`/`DateField`, acesso `reader` e confirmações destrutivas | ✅ **Concluída** (`5b8ff5b`, 03/12/2026) | Em `origin/master` e produção |
 | **G5** | `T10` + `T11` + `T12` | Cabeçalho/sidebar unificados, menu 8 itens, `Definições`, scroll/CTA móvel em `<dialog>`, WCAG 2.1 AA, limpeza CSS e remoção do Tailwind não usado | ✅ **Concluída** (`93c980b`, 04/12/2026) | Em `origin/master` e produção |
 | **LAN-REVERT** | Reversão de rede no portátil MSI | Reverter integralmente as alterações de acesso doméstico LAN Windows (firewall, tarefa agendada, proxy/certificados/restrições de rede) para restaurar acesso normal a qualquer rede e só depois encerrar em `docs/PLANO.md` | ⏳ **Pendente** (no portátil MSI) | Fazer **1.º** no portátil MSI antes de integrar `MSI-01` |
 | **MSI-01** | Trabalho local de 17/12/2026 (13 ficheiros no MSI) | Transferências diretas de poupança para outro banco (via conta principal / `transferLink`, com correção/anulação ligadas) + sugestão de reposição de poupança quando despesa de poupança é paga por outro banco | 🔄 **Por integrar em `origin/master`** | Reaplicar/fundir no MSI sobre `origin/master` (`G1`–`G5`) |
-| **VPS-OPS** | Operações root-owned + validações VPS (`docs/DEPLOYMENT.md`) | Aplicar `deploy/Caddyfile` e `deploy/route-app.caddy.example` (G2), reinstalar `omeumes-deploy`/`omeumes-backup` (G3), opcional `OMEUMES_RIGHTS_CONTACT`, configurar `age` + backup cifrado fora da VPS + ensaio de restauro e fechar validações pós-deploy | ⏳ **Pendente** (SSH na VPS) | Independente do código; executar antes de dados reais na VPS |
+| **VPS-OPS** | Operações root-owned + validações VPS (`docs/DEPLOYMENT.md`) | Caddy (G2), scripts `omeumes-deploy`/`omeumes-backup` (G3) e backup cifrado `age` fora da VPS concluídos e validados em 17/12/2026 (cifragem `age` também ativa em `predeploy-*`); falta ensaio de restauro integral na VPS, validações pós-deploy pendentes e opcional `OMEUMES_RIGHTS_CONTACT` | ⏳ **Em curso** (SSH na VPS) | Executar ensaio de restauro antes de dados reais na VPS |
 | **G6** | `T13` + `T14` + `T15` + `T16` | Polimento diário de UX (`Mês`, `Plano`, `Poupanças`, `Histórico`, Perfil/convites), copy PT-PT uniforme e fuso `Europe/Lisbon` | ⏳ **Pendente** | Executar após integrar `MSI-01` (mexe em `FinanceWorkspace.tsx`) |
 | **INV-07 / INV-08** | Pontos 7 e 8 do backlog local do MSI | **INV-07:** passo opcional de convite após criar 1.º mês (com «Saltar este passo»); **INV-08 (8.1–8.4):** área visual para mensagem de convite, botão `Email` com `mailto:` pré-preenchido, aceitação separada da privacidade e envio de convite por email na app | ⏳ **Pendente** | Consolidar detalhes completos no MSI ao sincronizar |
 | **T17** | Decomposição modular de `FinanceWorkspace.tsx` | Partir `FinanceWorkspace.tsx` em subcomponentes coesos sem alterar comportamento nem fronteiras | ⏳ **Pendente (opcional)** | **Por último**, só após estabilizar `MSI-01`, `G6` e `INV-07/08` |
@@ -64,14 +64,14 @@ Este documento consolida:
 |---|---|---|---|---|
 | **OMM-001** | **P0 Alta** | ✅ **Concluída** (`9172003`, G1) | Corrigir contabilização de despesas financiadas por poupanças | Fechada em `G1` |
 | **OMM-002** | **P1 Alta** | ✅ **Concluída** (`9172003`, G1) | Permitir editar (nome e banco de origem com propagação) e eliminar objetos `Poupança` | Fechada em `G1` |
-| **T01** | **P0 Crítica** | ✅ **Concluída no código** (`583baaa`, G2) | Rate-limit por IP fidedigno, partição `dailyMail`, HSTS e cache `/_next/static/*` | Falta aplicar Caddy na VPS (`VPS-OPS`) |
+| **T01** | **P0 Crítica** | ✅ **Concluída** (`583baaa`, G2 + Caddy VPS 17/12/2026) | Rate-limit por IP fidedigno, partição `dailyMail`, HSTS e cache `/_next/static/*` | Fechada em código e VPS |
 | **T02** | **P0 Crítica** | ✅ **Concluída** (`583baaa`, G2) | Crash FK de `reconcile()`, contenção SQLite (`guardRegistry` + Argon2id), `503` pós-commit, `retire()`, quotas e `export` | Fechada em `G2` |
 | **T03** | **P0/P1 Alta** | ✅ **Concluída** (`9172003`, G1) | Invariantes financeiros (`execute` cross-bank em `saving`, reembolsos `accountFunding`, contas arquivadas `null`), `inputMoney`, `canonical()` e concorrência | Fechada em `G1` |
 | **T04** | **P0/P1 Alta** | ✅ **Concluída** (`5b8ff5b`, G4) | `SpaceChoice` (`deleteSpace`), erros engolidos em modais, lock `checkInbox`/`busy`, recuperação incerta, `readJsonSafe`, pureza React 19 | Fechada em `G4` |
 | **T05** | **P1 Alta** | ✅ **Concluída** (`5b8ff5b`, G4) | Hardening de `Select.tsx` (`Choice` + filtros), `MonthField` (contraste 2027, foco, `"Novo mês"`) e `DateField` (`Hoje`) | Fechada em `G4` |
 | **T06** | **P1 Alta** | ✅ **Concluída** (`5b8ff5b`, G4) | Desbloqueio de consulta `reader` em `AccountFunding`/`RecurringPayments` + confirmação em 2 passos para eliminar/anular | Fechada em `G4` |
 | **T07** | **P1 Alta** | ✅ **Concluída** (`df692f2`, G3) | Resiliência do polling Brevo, `idempotencyKey` na rotação de tokens e logging estruturado sem PII | Fechada em `G3` |
-| **T08** | **P1 Alta** | ✅ **Concluída no código** (`df692f2`, G3) | Rollback `omeumes-deploy.sh`, retenção GDPR, `omeumes-backup.sh`, `.dockerignore` e `hosted-recover.mjs` | Falta instalar scripts na VPS (`VPS-OPS`) |
+| **T08** | **P1 Alta** | ✅ **Concluída** (`df692f2`, G3 + scripts VPS 17/12/2026) | Rollback `omeumes-deploy.sh`, retenção GDPR, `omeumes-backup.sh`, `.dockerignore` e `hosted-recover.mjs` | Fechada em código e VPS |
 | **T09** | **P2 Média** | ✅ **Concluída** (`df692f2`, G3) | Squatting de registos não verificados (30 dias), CSP global + `/privacidade` Host check e paridade `cancelProposal`/`cancelTransfer` | Fechada em `G3` |
 | **T10** | **P0 Alta** | ✅ **Concluída** (`93c980b`, G5) | Unificação de cabeçalho/sidebar, agrupamento dos 8 itens do menu, badge móvel e `Definições` pós-`Categorias` | Fechada em `G5` |
 | **T11** | **P0 Alta** | ✅ **Concluída** (`93c980b`, G5) | Scroll duplo e CTA cortado em modais móveis, contraste `.callout`, tipografia `>=11–12px`, alvos `>=44px` e WCAG 2.1 AA | Fechada em `G5` |
@@ -83,7 +83,7 @@ Este documento consolida:
 | **T17** | **P2 Opcional** | ⏳ **Pendente (opcional)** | Decomposição modular de `FinanceWorkspace.tsx` após estabilizar `MSI-01`, `G6` e `INV-07/08` | Orquestrador principal + delegação estrutural |
 | **LAN-REVERT** | **P1 Alta** | ⏳ **Pendente (MSI)** | Reverter todas as alterações de acesso doméstico LAN no portátil Windows (firewall, tarefa agendada, proxy/certificados) e encerrar em `docs/PLANO.md` | Executar 1.º no portátil MSI |
 | **MSI-01** | **P1 Alta** | 🔄 **Em integração (MSI)** | Transferência direta de poupança para outro banco (`transferLink`, correção/anulação ligadas) + reposição sugerida de poupança | Reaplicar sobre `origin/master` no MSI |
-| **VPS-OPS** | **P1 Alta** | ⏳ **Pendente (VPS)** | Aplicar Caddy (G2) e scripts deploy/backup (G3) na VPS, configurar `age` + backup fora da VPS + ensaio de restauro e fechar validações pós-deploy | Comandos SSH em `docs/DEPLOYMENT.md` |
+| **VPS-OPS** | **P1 Alta** | ⏳ **Em curso (VPS)** | Caddy (G2), scripts (G3) e 1.º backup cifrado `age` fora da VPS concluídos e validados em 17/12/2026; falta ensaio de restauro integral na VPS, validações pós-deploy e opcional `OMEUMES_RIGHTS_CONTACT` | Comandos SSH em `docs/DEPLOYMENT.md` |
 | **INV-07** | **P2 Média** | ⏳ **Pendente** | Passo opcional de convite depois de criar o primeiro mês (com «Saltar este passo») | Detalhar a partir das notas do MSI |
 | **INV-08** | **P2 Média** | ⏳ **Pendente** | Área visual da mensagem de convite (`8.1`), `Email` com `mailto:` (`8.2`), aceitação separada da privacidade (`8.3`) e envio de convite por email na app (`8.4`) | Detalhar a partir das notas do MSI |
 
@@ -159,9 +159,9 @@ Verificação obrigatória antes de terminar:
 
 ---
 
-### [CONCLUÍDA no código — `583baaa` · falta Caddy na VPS] Frente G2 — Segurança em Produção, Contenção SQLite e Recuperação de Backups (`T01` + `T02`)
+### [CONCLUÍDA — `583baaa`] Frente G2 — Segurança em Produção, Contenção SQLite e Recuperação de Backups (`T01` + `T02`)
 
-- **Estado:** ✅ Código concluído e publicado na imagem (`583baaa`, 02/12/2026). ⚠️ Falta aplicar manualmente as alterações Caddy (`deploy/Caddyfile` e `deploy/route-app.caddy.example`) na VPS (ver `VPS-OPS`).
+- **Estado:** ✅ Concluída no código (`583baaa`, 02/12/2026) e aplicada na VPS (`Caddyfile` e `route-app.caddy` em 17/12/2026).
 
 ````markdown
 /goal Lê `AGENTS.md`, `docs/multiutilizador/SEGURANCA.md`, `docs/multiutilizador/PRIVACIDADE.md`, `docs/DEPLOYMENT.md` e `prompts/BACKLOG_MELHORIAS_E_CORRECOES.md` (Frente G2: T01 e T02). Verifica primeiro o estado Git (`git status --short` e garante base `origin/master` `7bdf9db`).
@@ -190,9 +190,9 @@ Verificação obrigatória:
 
 ---
 
-### [CONCLUÍDA no código — `df692f2` · faltam scripts na VPS] Frente G3 — Mail Brevo, Scripts de Deploy/Backup, Docker e Hardening Auth (`T07` + `T08` + `T09`)
+### [CONCLUÍDA — `df692f2`] Frente G3 — Mail Brevo, Scripts de Deploy/Backup, Docker e Hardening Auth (`T07` + `T08` + `T09`)
 
-- **Estado:** ✅ Código concluído e publicado na imagem (`df692f2`, 03/12/2026). ⚠️ Falta reinstalar manualmente `/usr/local/sbin/omeumes-deploy` e `/usr/local/sbin/omeumes-backup` na VPS (ver `VPS-OPS`).
+- **Estado:** ✅ Concluída no código (`df692f2`, 03/12/2026) e aplicada na VPS (`/usr/local/sbin/omeumes-deploy` e `/usr/local/sbin/omeumes-backup` em 17/12/2026).
 
 ````markdown
 /goal Lê `AGENTS.md`, `docs/DEPLOYMENT.md`, `docs/multiutilizador/SEGURANCA.md` e `prompts/BACKLOG_MELHORIAS_E_CORRECOES.md` (Frente G3: T07, T08 e T09). Verifica primeiro o estado Git (`git status --short` e garante base `origin/master` `7bdf9db`).
@@ -343,11 +343,11 @@ Verificação obrigatória:
    - Permite transferências diretas de uma poupança para outro banco (passando pela conta principal via `transferLink`, com correção/anulação ligadas) e sugere reposição de poupança quando uma despesa de poupança é paga por outro banco.
    - Deve ser reaplicado/integrado no portátil MSI em cima de `origin/master` (`G1`–`G5`), validado com toda a bateria de testes e sincronizado via Git.
 
-3. **`VPS-OPS` — Manutenção manual root-owned e validações na VPS (⏳ Pendente):**
-   - Aplicar `deploy/Caddyfile` e `deploy/route-app.caddy.example` (G2: `X-Client-IP`, HSTS, `Permissions-Policy`, cache `/_next/static/*`).
-   - Reinstalar `/usr/local/sbin/omeumes-deploy` e `/usr/local/sbin/omeumes-backup` a partir de `deploy/` (G3).
-   - Opcional: configurar `OMEUMES_RIGHTS_CONTACT` em `/etc/omeumes/app.env`.
-   - Completar as validações pós-deploy e o backup cifrado `age` fora da VPS + ensaio de restauro descritos em `docs/DEPLOYMENT.md`.
+3. **`VPS-OPS` — Manutenção manual root-owned e validações na VPS (⏳ Em curso):**
+   - ✅ Aplicar `deploy/Caddyfile` e `deploy/route-app.caddy.example` (G2: `X-Client-IP`, HSTS, `Permissions-Policy`, cache `/_next/static/*`) — concluído na VPS em 17/12/2026.
+   - ✅ Reinstalar `/usr/local/sbin/omeumes-deploy` e `/usr/local/sbin/omeumes-backup` a partir de `deploy/` (G3) — concluído na VPS em 17/12/2026.
+   - ✅ Configurar backup cifrado `age` fora da VPS (`/etc/omeumes/backup-recipients.txt`), gerar 1.º backup offsite, validar hash e testar desencriptação (cifragem `age` também ativa em `predeploy-*`) — concluído em 17/12/2026.
+   - ⏳ Pendente: ensaio de restauro integral na VPS (`docs/DEPLOYMENT.md` secção 7), validações pós-deploy pendentes e opcional `OMEUMES_RIGHTS_CONTACT` em `/etc/omeumes/app.env`.
 
 4. **`INV-07` e `INV-08` — Melhorias de convites herdadas do backlog local (⏳ Pendente):**
    - **`INV-07`:** oferecer um passo opcional de convite depois de criar o primeiro mês (com «Saltar este passo»).
@@ -443,9 +443,9 @@ No fim da tarefa, apresenta os ficheiros afetados, os resultados dos testes e um
 
 ---
 
-### [CONCLUÍDA no código — `583baaa` · falta Caddy na VPS] `T01` — Proteger autenticação alojada contra DoS (`'loopback'`), isolar quota de email e adicionar HSTS/cache estático
+### [CONCLUÍDA — `583baaa`] `T01` — Proteger autenticação alojada contra DoS (`'loopback'`), isolar quota de email e adicionar HSTS/cache estático
 
-- **Estado:** ✅ Código concluído em `583baaa` (02/12/2026); falta aplicar manualmente Caddy na VPS (`VPS-OPS`).
+- **Estado:** ✅ Concluída em código (`583baaa`, 02/12/2026) e aplicada no Caddy da VPS em 17/12/2026.
 
 ````markdown
 Lê `AGENTS.md`, `docs/multiutilizador/SEGURANCA.md` e `docs/DEPLOYMENT.md`. Verifica o Git (`git status --short`) e garante base `origin/master` (`7bdf9db`).
@@ -585,9 +585,9 @@ Verificação: testes unitários simulando falha no polling Brevo, rotação de 
 
 ---
 
-### [CONCLUÍDA no código — `df692f2` · faltam scripts na VPS] `T08` — Hardening de deploy/rollback, retenção de backups, `.dockerignore` e recuperação
+### [CONCLUÍDA — `df692f2`] `T08` — Hardening de deploy/rollback, retenção de backups, `.dockerignore` e recuperação
 
-- **Estado:** ✅ Código concluído em `df692f2` (03/12/2026); falta reinstalar scripts na VPS (`VPS-OPS`).
+- **Estado:** ✅ Concluída em código (`df692f2`, 03/12/2026) e aplicada nos scripts da VPS em 17/12/2026.
 
 ````markdown
 Lê `AGENTS.md`, `docs/DEPLOYMENT.md` e `docs/multiutilizador/PRIVACIDADE.md`. Garante base `origin/master` (`7bdf9db`).
