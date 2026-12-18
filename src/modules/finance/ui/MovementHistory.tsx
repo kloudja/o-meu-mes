@@ -172,11 +172,15 @@ export function MovementHistory({
               : 'Data do movimento · ';
           const inactive = e.voided || reversed.has(e.id);
           const corrected = replacements.has(e.id);
+          const linkedTransfer = e.transferLink?.transferId
+            ? activeEvents(m).find((entry) => entry.id === e.transferLink!.transferId)
+            : undefined;
           const canCorrect =
             ['execution', 'total', 'adjustment', 'transfer', 'detail', 'saving'].includes(e.type) &&
             !m.events.some(
               (entry) => entry.saving?.transferId === e.id && !reversed.has(entry.id) && !entry.voided,
-            );
+            ) &&
+            (!e.transferLink?.transferId || (source?.startsWith('r:') && !!linkedTransfer));
           return (
             <div
               className={[inactive && 'voided', isAmountUpdate && 'history-amount-update']
@@ -232,6 +236,16 @@ export function MovementHistory({
                   <small>
                     {money(e.amount)} para o objetivo · {money(e.saving.extra)} de reforço extra
                     {e.saving.transferId ? ' · Com transferência própria associada' : ''}
+                  </small>
+                )}
+                {e.transferLink?.withdrawalId && (
+                  <small>
+                    Origem: {sourceName(e.transferLink.origin)} · Com devolução da poupança associada
+                  </small>
+                )}
+                {e.transferLink?.transferId && (
+                  <small>
+                    Destino: {sourceName(e.transferLink.destination)} · Com transferência própria associada
                   </small>
                 )}
                 {e.savingParentId && <small>{money(e.amount)} associados · Sem alteração aos saldos</small>}
@@ -290,7 +304,7 @@ export function MovementHistory({
                       disabled={disabled || details.url !== url || details.error}
                       onClick={() => {
                         setPendingVoid(null);
-                        onCorrect(e);
+                        onCorrect(linkedTransfer ?? e);
                       }}
                     >
                       Corrigir
@@ -323,9 +337,12 @@ export function MovementHistory({
                         setPendingVoid(null);
                         onVoid(
                           e.id,
-                          e.saving?.transferId || activeEvents(m).some((x) => x.saving?.transferId === e.id)
-                            ? 'Transferência e reforço anulados. Os saldos foram atualizados.'
-                            : 'Registo anulado. Os valores foram atualizados.',
+                          e.transferLink
+                            ? 'Devolução da poupança e transferência anuladas. Os saldos foram atualizados.'
+                            : e.saving?.transferId ||
+                                activeEvents(m).some((x) => x.saving?.transferId === e.id)
+                              ? 'Transferência e reforço anulados. Os saldos foram atualizados.'
+                              : 'Registo anulado. Os valores foram atualizados.',
                         );
                       }}
                     >

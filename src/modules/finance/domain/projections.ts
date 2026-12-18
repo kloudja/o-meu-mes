@@ -78,10 +78,99 @@ export function previousSavingBalance(s:State,m:Month,reserveId:string){
 export const defaultReserveInitial=(s:State,m:Month,reserveId:string)=>previousSavingBalance(s,m,reserveId)?.amount??0;
 export function reserveUse(m:Month,reserveId:string){
   const source=rid(reserveId),events=activeEvents(m);
-  const spent=sum(events.filter(e=>Object.hasOwn(e.deltas,source)&&(e.type==='execution'||e.type==='total')&&
+  const directSpent=sum(events.filter(e=>Object.hasOwn(e.deltas,source)&&(e.type==='execution'||e.type==='total')&&
     (e.line??m.lines.find(line=>line.id===e.lineId)??m.removedLines?.find(line=>line.id===e.lineId))?.kind==='expense').map(e=>-e.deltas[source]));
-  const returned=-sum(events.filter(e=>e.type==='transfer'&&(e.deltas[source]??0)<0).map(e=>e.deltas[source]));
-  return {spent,withdrawn:sum([spent,returned])};
+  const transferOut=-sum(events.filter(e=>e.type==='transfer'&&(e.deltas[source]??0)<0).map(e=>e.deltas[source]));
+  const reimbursed=trackReimbursements(m).reserveReimbursed.get(source)??0;
+  const spent=sum([directSpent,reimbursed]);
+  return {spent,withdrawn:sum([directSpent,transferOut])};
+}
+export interface TrackedPaymentReason {
+  id: string;
+  line: Line;
+  description?: string;
+  amount: number;
+}
+export interface TrackedReimbursementRoute {
+  source: string;
+  destination: string;
+  amount: number;
+  reasons: TrackedPaymentReason[];
+}
+function offsetTrackedPayments(route:TrackedReimbursementRoute,amount:number){
+  const covered=Math.min(route.amount,amount);
+  route.amount-=covered;
+  let remaining=covered;
+  for(const reason of route.reasons){
+    const part=Math.min(reason.amount,remaining);
+    reason.amount-=part;
+    remaining-=part;
+    if(!remaining)break;
+  }
+  return covered;
+}
+export function trackReimbursements(m:Month){
+  const events=activeEvents(m);
+  const reductions=new Map<string,number>();
+  for(const event of events){
+    if(event.type!=='total'||event.amount>=0)continue;
+    for(const [id,n] of Object.entries(event.allocations??{}))reductions.set(id,sum([reductions.get(id)??0,n]));
+  }
+  const linkedWithdrawals=new Set(events.flatMap(e=>e.transferLink?.withdrawalId?[e.transferLink.withdrawalId]:[]));
+  const paidOutsidePlan=new Map<string,TrackedReimbursementRoute>();
+  const reserveReimbursed=new Map<string,number>();
+  const routeKey=(from:string,to:string)=>JSON.stringify([from,to]);
+  for(const event of events){
+    if(event.type==='transfer'){
+      if(linkedWithdrawals.has(event.id))continue;
+      if(event.transferLink?.withdrawalId){
+        const from=event.transferLink.origin,to=event.transferLink.destination;
+        const transferAmount=event.deltas[to]??0;
+        if(to.startsWith('a:')&&transferAmount>0){
+          const route=paidOutsidePlan.get(routeKey(from,to));
+          if(route){
+            const covered=offsetTrackedPayments(route,transferAmount);
+            if(from.startsWith('r:')&&covered>0)reserveReimbursed.set(from,sum([reserveReimbursed.get(from)??0,covered]));
+          }
+        }
+      }else{
+        const from=Object.keys(event.deltas).find(key=>event.deltas[key]<0);
+        const to=Object.keys(event.deltas).find(key=>event.deltas[key]>0);
+        if(from&&to?.startsWith('a:')){
+          const route=paidOutsidePlan.get(routeKey(from,to));
+          if(route){
+            const covered=offsetTrackedPayments(route,-event.deltas[from]);
+            if(from.startsWith('r:')&&covered>0)reserveReimbursed.set(from,sum([reserveReimbursed.get(from)??0,covered]));
+          }
+        }
+      }
+    }else if(event.amount>0&&(event.type==='execution'||event.type==='total')){
+      if(event.reserveShortfall)continue;
+      const from=Object.keys(event.deltas).find(key=>key.startsWith('a:')&&event.deltas[key]<0);
+      if(!from)continue;
+      const line=event.line??m.lines.find(l=>l.id===event.lineId)??m.removedLines?.find(l=>l.id===event.lineId);
+      if(line?.kind!=='expense')continue;
+      const planned=line.reserveId?rid(line.reserveId):line.accountId?aid(line.accountId):'';
+      if(!planned||planned===from)continue;
+      let amount=sum([-event.deltas[from],-(reductions.get(event.id)??0)]);
+      if(amount<=0)continue;
+      if(planned.startsWith('a:')){
+        const opposite=paidOutsidePlan.get(routeKey(from,planned));
+        if(opposite)amount-=offsetTrackedPayments(opposite,amount);
+      }
+      if(amount>0){
+        const key=routeKey(planned,from);
+        const route=paidOutsidePlan.get(key)??{source:planned,destination:from,amount:0,reasons:[]};
+        route.amount=sum([route.amount,amount]);
+        route.reasons.push({id:event.id,line,description:event.description,amount});
+        paidOutsidePlan.set(key,route);
+      }
+    }
+  }
+  return {
+    routes:[...paidOutsidePlan.values()].filter(r=>r.amount>0).map(r=>({...r,reasons:r.reasons.filter(reason=>reason.amount>0)})),
+    reserveReimbursed,
+  };
 }
 export function sourceTotals(s:State,m:Month,source?:string){
   const keys=[...s.accounts.map(a=>aid(a.id)),...s.reserves.map(r=>rid(r.id))];

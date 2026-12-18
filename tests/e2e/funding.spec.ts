@@ -128,3 +128,75 @@ test('Corrigir mostra a transferência e o atalho deixa o botão de Contas à vi
   await expect(shortages.getByText('Faltam 50,00 €',{exact:true})).toBeVisible();
   await expect(correction).toHaveCount(0);
 });
+
+for(const width of [1366,390])test(`despesa parcelada de poupança paga por outro banco sugere reposição da poupança — ${width}`,async({page,finance},info)=>{
+  const period='2026-11';
+  const moeyS={id:'moey-s',name:'Moey Susana',color:'#b3a1bb',restricted:false};
+  const san={id:'san',name:'Santander',color:'#c79586',restricted:false};
+  const gas={id:'gas',name:'Gasolina',accountId:moeyS.id};
+  const mob={id:'cat-mob',name:'Mobilidade de teste'};
+  const gasExpense={id:'gasolina',name:'Gasolina',kind:'expense' as const,plan:10000,accountId:moeyS.id,categoryId:mob.id,reserveId:gas.id};
+  const gasGoal={id:'save-gas',name:'Reforçar Gasolina',kind:'saving' as const,plan:5000,accountId:moeyS.id,categoryId:'',reserveId:gas.id};
+  await finance.setup([
+    {type:'month',period},
+    {type:'account',account:moeyS},
+    {type:'account',account:san},
+    {type:'category',category:mob},
+    {type:'reserve',reserve:gas},
+    {type:'line',line:gasExpense},
+    {type:'line',line:gasGoal},
+    {type:'initial',source:`a:${moeyS.id}`,amount:5000},
+    {type:'initial',source:`a:${san.id}`,amount:10000},
+    {type:'initial',source:`r:${gas.id}`,amount:12000},
+  ],period);
+  await page.setViewportSize({width,height:844});
+  await page.goto('/');
+  await page.locator('.app-shell[data-ready="true"]').waitFor();
+
+  await goToScreen(page,'Plano e movimentos');
+  const row=page.getByTestId(`line-${gasExpense.id}`);
+  await row.getByRole('button',{name:'Detalhe de Gasolina'}).click();
+  const dialog=page.getByRole('dialog');
+  await dialog.getByRole('button',{name:'Registar pagamento por outro banco'}).click();
+  await dialog.getByLabel('Montante (€)',{exact:true}).fill('35');
+  await dialog.getByLabel('Banco de onde saiu o dinheiro',{exact:true}).fill('Santander');
+  await dialog.getByRole('option',{name:'Santander',exact:true}).click();
+  await dialog.getByRole('button',{name:'Confirmar registo'}).click();
+  await expect(dialog).toHaveCount(0);
+
+  await goToScreen(page,'Mês');
+  const alert=page.getByRole('region',{name:'Pagamentos por outra conta'});
+  await expect(alert.locator('summary')).toContainText('35,00');
+  await alert.locator('summary').click();
+  await expect(alert.getByText('Poupança · Gasolina (Moey Susana) → Santander')).toBeVisible();
+  await expect(alert).toContainText('Reposição incluída nas sugestões.');
+  if(width===390)await alert.screenshot({path:info.outputPath('reposicao-poupanca-mes-390.png')});
+
+  await page.getByRole('button',{name:'Ver transferências sugeridas em Contas'}).click();
+  const launch=page.getByRole('button',{name:/^Quanto transferir para cada conta/});
+  await expect(launch).toContainText('35,00');
+  await launch.click();
+  const route=dialog.getByTestId('route-r-gas-san');
+  await expect(route).toContainText('Poupança · Gasolina (Moey Susana)');
+  await expect(route).toContainText('Santander');
+  await expect(route).toContainText('35,00');
+  await expect(route).toContainText('Reposição de pagamentos');
+  await dialog.screenshot({path:info.outputPath(`reposicao-poupanca-dialogo-${width}.png`)});
+  await dialog.getByRole('button',{name:'Registar 1 transferência já efetuada'}).click();
+  await expect(dialog).toHaveCount(0);
+
+  const accountValue=(name:string)=>page.locator('.account-card').filter({has:page.getByText(name,{exact:true})}).locator('.balance-value');
+  await expect(accountValue('Santander')).toContainText('100,00');
+  await expect(accountValue('Moey Susana')).toContainText('50,00');
+
+  await goToScreen(page,'Poupanças');
+  const card=page.locator('#reserve-gas');
+  await expect(card.locator('.balance-value')).toContainText('85,00');
+  await expect(card.getByText('Gasto a partir desta poupança',{exact:true}).locator('..')).toContainText('35,00');
+  await expect(card.getByText('Devolvido à conta',{exact:true}).locator('..')).toContainText('0,00');
+
+  await goToScreen(page,'Plano e movimentos');
+  await page.getByRole('tab',{name:'Poupanças'}).click();
+  await expect(page.getByTestId(`line-${gasGoal.id}`)).toContainText(/Usado da poupança.*35,00/);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});

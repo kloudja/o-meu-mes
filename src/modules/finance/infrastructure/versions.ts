@@ -68,8 +68,17 @@ export function dependencies(action: Action, period: string, state: State): stri
         ...catalog('reserve', goal?.reserveId),
       ];
     }
-    case 'transfer':
-      return [...origin(action.source), ...origin(action.destination), ...initialSources(action)];
+    case 'transfer': {
+      const reserve = action.source.startsWith('r:')
+        ? state.reserves.find((r) => rid(r.id) === action.source)
+        : undefined;
+      return [
+        ...origin(action.source),
+        ...(reserve ? catalog('account', reserve.accountId) : []),
+        ...origin(action.destination),
+        ...initialSources(action),
+      ];
+    }
     case 'initial':
     case 'reconcile':
       return [...origin(action.source), sourceKey(period, action.source)];
@@ -205,6 +214,8 @@ function resources(state: State, period: string) {
     for (const id of [
       entry.savingParentId,
       entry.saving?.transferId,
+      entry.transferLink?.withdrawalId,
+      entry.transferLink?.transferId,
       ...Object.keys(entry.allocations ?? {}),
     ])
       if (id) add(eventKey(period, id), entry.id);

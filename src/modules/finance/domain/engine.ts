@@ -209,7 +209,25 @@ export function transact(state:State,action:Action,requestId:string):State {
       if(to.account?.restricted)fail('DESTINATION','Escolha uma conta de destino sem restrições.');
       if(a.amount===0)fail('AMOUNT','Indique um montante superior a zero.');
       if(a.source===a.destination)fail('DESTINATION','O destino deve ser diferente da origem.');
-      if((from.reserve&&a.destination!==aid(from.reserve.accountId))||(to.reserve&&a.source!==aid(to.reserve.accountId)))fail('DESTINATION','Só pode transferir entre uma poupança e a sua conta principal. Registe a devolução antes de transferir para outra conta.');
+      if(to.reserve&&a.source!==aid(to.reserve.accountId)){
+        if(from.reserve)fail('DESTINATION','Não pode transferir diretamente entre poupanças. Transfira primeiro para a conta principal.');
+        fail('DESTINATION','Para reforçar uma poupança a partir de outro banco, use Poupar ou transfira primeiro para a conta principal da poupança.');
+      }
+      const viaBank=from.reserve&&a.destination!==aid(from.reserve.accountId)?aid(from.reserve.accountId):undefined;
+      if(viaBank){
+        const via=sourceInfo(viaBank).account;
+        if(!via||via.restricted||(via.archived&&!Object.hasOwn(correction?.deltas??{},viaBank)))
+          fail('SOURCE','A conta principal da poupança não está disponível para esta transferência.');
+        applyInitials(a.initials,[a.source,viaBank,a.destination]);
+        initializeReserve(from.reserve!.id);
+        requireFunds(a.source,a.amount);
+        knownBalance(viaBank,'SOURCE');
+        knownBalance(a.destination,'DESTINATION');
+        const withdrawalId=`${id}:withdrawal`;
+        event({amount:0,date:a.date,note:'Devolução da poupança para transferência (sem receita nem despesa)',type:'transfer',deltas:{[a.source]:-a.amount,[viaBank]:a.amount},transferLink:{transferId:id,origin:a.source,destination:a.destination}},withdrawalId);
+        event({amount:0,date:a.date,note:'Transferência própria (sem receita nem despesa)',type:'transfer',deltas:{[viaBank]:-a.amount,[a.destination]:a.amount},transferLink:{withdrawalId,origin:a.source,destination:a.destination}},id);
+        return;
+      }
       applyInitials(a.initials,[a.source,a.destination]);
       if(from.reserve)initializeReserve(from.reserve.id);
       if(to.reserve)initializeReserve(to.reserve.id);
@@ -412,10 +430,14 @@ export function transact(state:State,action:Action,requestId:string):State {
       if(command.period!==m.period||!routes.length||canonical(routes)!==canonical(command.routes))
         fail('BATCH_CHANGED','As transferências sugeridas mudaram. Reveja a lista ou registe individualmente o que já fez no banco.');
       for(const [index,route] of routes.entries()){
-        financial({type:'transfer',date:command.date,...route},undefined,`${requestId}:transfer:${index}`);
-        const created=m.events.at(-1);
-        if(created)created.groupId=requestId;
+        const transferId=`${requestId}:transfer:${index}`;
+        financial({type:'transfer',date:command.date,...route},undefined,transferId);
+        for(const eventId of [`${transferId}:withdrawal`,transferId]){
+          const created=m.events.find(e=>e.id===eventId);
+          if(created)created.groupId=requestId;
+        }
       }
+      syncAutoSavings(s,m);
       break;
     }
     case 'void':{
@@ -424,17 +446,20 @@ export function transact(state:State,action:Action,requestId:string):State {
       reverseEvent(entry);
       if(reinforcement&&reinforcement!==entry)reverseEvent(reinforcement);
       if(entry.saving?.transferId)reverseEvent(activeEvent(entry.saving.transferId));
+      if(entry.transferLink?.withdrawalId)reverseEvent(activeEvent(entry.transferLink.withdrawalId));
+      if(entry.transferLink?.transferId)reverseEvent(activeEvent(entry.transferLink.transferId));
       for(const e of activeEvents(m))if(e.savingParentId&&(e.savingParentId===entry.id||e.savingParentId===reinforcement?.id))reverseEvent(e);
       syncAutoSavings(s,m);
       break;
     }
     case 'correct':{
       const old=activeEvent(command.id),a=command.replacement;
-      if(activeEvents(m).some(e=>e.saving?.transferId===old.id||e.savingParentId===old.id))
-        fail('DEPENDENCY','Anule a operação ligada ou a associação antes de corrigir este registo.');
+      if(activeEvents(m).some(e=>e.saving?.transferId===old.id||e.savingParentId===old.id||e.transferLink?.withdrawalId===old.id))
+        fail('DEPENDENCY','Anule a operação ligada ou corrija a transferência principal.');
       const expected=a.type==='execute'?(a.includedInTotal?'detail':a.total?'total':'execution'):a.type==='reconcile'?'adjustment':a.type==='save'?'saving':'transfer';
       if(expected!==old.type||(a.type==='execute'&&a.lineId!==old.lineId))fail('CORRECTION','Uma correção preserva o tipo e a linha do registo.');
       reverseEvent(old);
+      if(old.transferLink?.withdrawalId)reverseEvent(activeEvent(old.transferLink.withdrawalId));
       if(a.type==='save'){
         if(a.reserveId!==(old.saving?.reserveId??old.line?.reserveId)||a.lineId!==old.lineId)
           fail('CORRECTION','A correção preserva a poupança e o objetivo do reforço.');
@@ -443,6 +468,8 @@ export function transact(state:State,action:Action,requestId:string):State {
         const transfer=m.events.find(e=>e.id===`${requestId}:transfer`);
         if(transfer)transfer.groupId=requestId;
       }else financial(a,old);
+      const withdrawal=m.events.find(e=>e.id===`${requestId}:withdrawal`);
+      if(withdrawal)withdrawal.groupId=requestId;
       const replacement=m.events.find(e=>e.id===requestId);if(!replacement)fail('CORRECTION','A correção deve criar um registo; use Anular para retirar o ajuste.');replacement.corrects=old.id;replacement.groupId=requestId;
       syncAutoSavings(s,m);
       break;
@@ -551,6 +578,22 @@ export function transact(state:State,action:Action,requestId:string):State {
               ev.deltas[newSource]=ev.deltas[oldSource];
               delete ev.deltas[oldSource];
               touched=true;
+              if(ev.transferLink?.transferId){
+                const tr=byId.get(ev.transferLink.transferId);
+                if(tr&&!tr.reverses){
+                  const transferred=Math.abs(ev.deltas[resSource]??0);
+                  if(Object.hasOwn(tr.deltas,newSource)&&Object.hasOwn(tr.deltas,oldSource)){
+                    tr.deltas={};
+                  }else if(!Object.keys(tr.deltas).length&&ev.transferLink.destination===oldSource&&transferred>0){
+                    tr.deltas={[newSource]:-transferred,[oldSource]:transferred};
+                  }else if(Object.hasOwn(tr.deltas,oldSource)){
+                    tr.deltas[newSource]=tr.deltas[oldSource];
+                    delete tr.deltas[oldSource];
+                  }
+                  refreshNames(tr);
+                  migratedIds.add(tr.id);
+                }
+              }
             }else if(ev.line?.reserveId===r.id&&ev.line.accountId===oldBankId){
               ev.line.accountId=newBankId;
               touched=true;

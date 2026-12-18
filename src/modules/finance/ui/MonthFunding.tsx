@@ -1,7 +1,7 @@
 import { useState } from 'react';
-import { activeEvents } from '../domain/projections';
+import { activeEvents, balance, obligations } from '../domain/projections';
 import type { accountFunding } from '@/modules/finance/domain/funding';
-import type { Month, Reserve } from '@/modules/finance/domain/model';
+import { aid, type Month, type Reserve } from '@/modules/finance/domain/model';
 import { money } from '@/modules/finance/domain/money';
 import { sum } from '@/modules/finance/domain/validation';
 import { Icon } from '../../../shared/ui/Icon';
@@ -18,16 +18,23 @@ interface Props {
   onOpenReserve: (id: string) => void;
 }
 
-function reimbursementStatus(row:FundingReport['reimbursements'][number],report:FundingReport){
+function reimbursementStatus(row:FundingReport['reimbursements'][number],report:FundingReport,month:Month){
   if(row.suggested===row.amount)return 'Reposição incluída nas sugestões.';
   if(row.suggested>0)return `${money(row.suggested)} incluídos nas sugestões; o excedente disponível não cobre os restantes ${money(row.amount-row.suggested)}.`;
-  const source=report.accounts.find(item=>item.account.id===row.source.id);
   const destination=report.accounts.find(item=>item.account.id===row.destination.id);
-  const reason=report.unassigned.length>0?'há compromissos sem conta indicada.'
-    :row.source.archived||row.destination.archived?'uma das contas está arquivada.'
-    :destination?.current===null?'o saldo da conta que pagou está por apurar.'
-    :source?.surplus===null?'o excedente da conta prevista está por apurar.'
-    :'a conta prevista não tem excedente disponível para esta reposição.';
+  if(report.unassigned.length>0)return 'Sem reposição sugerida: há compromissos sem conta indicada.';
+  if(row.source.archived||row.destination.archived)return 'Sem reposição sugerida: uma das contas está arquivada.';
+  if(destination?.current===null)return 'Sem reposição sugerida: o saldo da conta que pagou está por apurar.';
+  if(row.source.kind==='reserve'){
+    const current=balance(month,row.source.source);
+    const required=obligations(month,row.source.source);
+    if(current===null||required===null)return 'Sem reposição sugerida: o excedente da poupança prevista está por apurar.';
+    if(row.source.accountId!==row.destination.id&&balance(month,aid(row.source.accountId))===null)
+      return 'Sem reposição sugerida: o saldo da conta da poupança está por apurar.';
+    return 'Sem reposição sugerida: a poupança prevista não tem excedente disponível para esta reposição.';
+  }
+  const source=report.accounts.find(item=>item.account.id===row.source.id);
+  const reason=source?.surplus===null?'o excedente da conta prevista está por apurar.':'a conta prevista não tem excedente disponível para esta reposição.';
   return `Sem reposição sugerida: ${reason}`;
 }
 
@@ -54,15 +61,15 @@ export function MonthFunding({month,report,reserveLabel,reserveWarningText,onRev
           <span className="funding-figure">{money(sum(reimbursements.map(row=>row.amount)))} por repor</span>
           <Icon name="chevron" size={16}/>
         </summary>
-        <p>Estas despesas foram pagas com dinheiro de outra conta. Para repor, transfere-se da conta prevista para a conta que pagou. As sugestões só usam o excedente da conta prevista, depois dos seus compromissos.</p>
+        <p>Estas despesas foram pagas com dinheiro de outra conta. Para repor, transfere-se da conta ou poupança prevista para a conta que pagou. As sugestões só usam o excedente da conta ou poupança prevista, depois dos seus compromissos.</p>
         <ul className="month-funding-list">
-          {reimbursements.map(row=><li key={JSON.stringify([row.source.id,row.destination.id])}>
+          {reimbursements.map(row=><li key={JSON.stringify([row.source.source,row.destination.id])}>
             <div className="month-funding-row">
               <h3>{row.source.name} → {row.destination.name}</h3>
               <strong className="funding-figure">{money(row.amount)} por repor</strong>
             </div>
             <PaymentReasons reasons={row.reasons} dates={dates}/>
-            <p>{reimbursementStatus(row,report)}</p>
+            <p>{reimbursementStatus(row,report,month)}</p>
           </li>)}
         </ul>
       </details>
@@ -94,7 +101,7 @@ export function MonthFunding({month,report,reserveLabel,reserveWarningText,onRev
                 aria-label={`Corrigir falta em ${account.name}`} onClick={()=>setExpandedCorrection(expanded?null:account.id)}>Corrigir</button>}
             </div>
             {routes.length>0&&<div id={detailsId} hidden={!expanded} className="month-correction">
-              <ul>{routes.map(route=><li key={route.source.id}>Transferir <strong>{money(route.amount)}</strong> de {route.source.name} para {account.name}.</li>)}</ul>
+              <ul>{routes.map(route=><li key={route.source.source}>Transferir <strong>{money(route.amount)}</strong> de {route.source.name} para {account.name}.</li>)}</ul>
               {!!stillMissing&&<p>Após estas transferências ainda faltam {money(stillMissing)}.</p>}
             </div>}
             {incomingReimbursements.length>0&&<p>{suggestedReimbursement>0

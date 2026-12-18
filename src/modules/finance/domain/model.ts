@@ -16,6 +16,7 @@ export interface Event {
   saving?:{reserveId:string;extra:number;transferId?:string};
   savingParentId?:string; authorship?:'unknown'; createdAt?:string|null;
   reverses?:string; groupId?:string; historical?:boolean;
+  transferLink?:{withdrawalId?:string;transferId?:string;origin:string;destination:string};
 }
 export interface Occurrence { id:string; definitionId:string; name:string; date:string; amount:number|null; accountId:string; reserveId?:string; state:'open'|'linked'|'dismissed'; lineId?:string }
 export interface Recurring { id:string; name:string; date:string; frequency:'monthly'|'annual'; active:boolean; amount:number|null; accountId:string; reserveId?:string; reminderText?:string; reminderDays?:number }

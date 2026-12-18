@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { accountFunding } from '../../src/modules/finance/domain/funding';
-import { balance, newMonth, realized, transact } from '../../src/modules/finance/domain/engine';
+import { balance, newMonth, realized, reserveUse, transact } from '../../src/modules/finance/domain/engine';
 import type { State } from '../../src/modules/finance/domain/model';
 function setup(){
   const s:State={selected:'2026-11',requests:{},accounts:[{id:'a',name:'Conta A',color:'#123456',restricted:false},{id:'b',name:'Conta B',color:'#abcdef',restricted:false}],categories:[],reserves:[{id:'r',name:'Reserva',accountId:'a'}],recurring:[],base:[],months:{}};
@@ -139,4 +139,71 @@ it('uma transferência completa elimina a sugestão e a anulação volta a prop�
   let s=setup();expect(report(s).suggestions.map(x=>[x.source.id,x.destination.id,x.amount])).toEqual([['b','a',10000]]);
   s=transact(s,{type:'transfer',source:'a:b',destination:'a:a',amount:10000,date:'2026-11-03'},'full');expect(report(s).suggestions).toEqual([]);
   s=transact(s,{type:'void',id:'full'},'undo-full');expect(report(s).suggestions[0].amount).toBe(10000);
+});
+
+it('despesa parcelada prevista numa poupança e paga por outro banco sugere reposição sem usar poupanças para faltas gerais',()=>{
+  const s:State={selected:'2026-11',requests:{},accounts:[
+    {id:'moey-s',name:'Moey Susana',color:'#6eaaa6',restricted:false},
+    {id:'san',name:'Santander',color:'#c79586',restricted:false},
+    {id:'act-r',name:'ActivoBank A',color:'#7a9c8c',restricted:false},
+  ],categories:[{id:'cat-mob',name:'Mobilidade'}],reserves:[
+    {id:'gas',name:'Gasolina',accountId:'moey-s'},
+  ],recurring:[],base:[],months:{}};
+  s.months[s.selected]=newMonth(s,s.selected);
+  const m=s.months[s.selected];
+  m.initials={'a:moey-s':0,'a:san':10000,'a:act-r':50000,'r:gas':12000};
+  m.lines=[
+    {id:'gasolina',name:'Gasolina',kind:'expense',plan:10000,accountId:'moey-s',categoryId:'cat-mob',reserveId:'gas'},
+    {id:'san-own',name:'Seguro',kind:'expense',plan:11000,accountId:'san',categoryId:''},
+  ];
+  const paid=transact(s,{type:'execute',lineId:'gasolina',amount:4000,source:'a:san',complete:false,date:'2026-11-04'},'gas-1');
+  // r:gas: current 120, remaining obligation 60 -> surplus 60 (covers 40 reimbursement; 20 extra stays in reserve and NEVER covers san's own 10 shortage).
+  const r=report(paid);
+  expect(r.reimbursements).toMatchObject([{source:{id:'gas',source:'r:gas',kind:'reserve'},destination:{id:'san'},amount:4000,suggested:4000}]);
+  expect(r.suggestions.map(x=>[x.source.source,x.destination.id,x.amount])).toEqual([
+    ['r:gas','san',4000],
+    ['a:act-r','san',1000],
+  ]);
+  expect(r.suggested).toBe(5000);
+  expect(r.uncovered).toBe(0);
+
+  const batch=transact(paid,{type:'recordSuggestedTransfers',period:'2026-11',date:'2026-11-05',routes:[
+    {source:'r:gas',destination:'a:san',amount:4000},
+    {source:'a:act-r',destination:'a:san',amount:1000},
+  ]},'batch-reserve');
+  const monthAfter=batch.months[batch.selected];
+  expect(balance(monthAfter,'r:gas')).toBe(8000);
+  expect(balance(monthAfter,'a:moey-s')).toBe(0);
+  expect(balance(monthAfter,'a:san')).toBe(11000);
+  expect(balance(monthAfter,'a:act-r')).toBe(49000);
+  expect(report(batch).reimbursements).toEqual([]);
+  expect(report(batch).suggestions).toEqual([]);
+  expect(reserveUse(monthAfter,'gas')).toEqual({spent:4000,withdrawn:4000});
+
+  const transferId=monthAfter.events.find(e=>e.transferLink?.withdrawalId)?.id!;
+  const undone=transact(batch,{type:'void',id:transferId},'void-reimbursement');
+  expect(reserveUse(undone.months[undone.selected],'gas')).toEqual({spent:0,withdrawn:0});
+  expect(report(undone).reimbursements).toMatchObject([{source:{source:'r:gas'},amount:4000,suggested:4000}]);
+});
+
+it('protege banco intermédio por apurar, não gera reposição em repartição explícita e suporta pagamento pelo próprio banco da poupança',()=>{
+  const s=setup(),m=s.months[s.selected];
+  m.initials['a:a']=null;
+  const paid=transact(s,{type:'execute',lineId:'reserved',amount:1500,source:'a:b',complete:false,date:'2026-11-04'},'paid-b');
+  expect(report(paid).reimbursements).toMatchObject([{source:{source:'r:r'},destination:{id:'b'},amount:1500,suggested:0}]);
+  expect(report(paid).suggestions).toEqual([]);
+
+  // Own bank paid for the reserve expense -> 1-step suggestion r:r -> a:a
+  const s2=setup();
+  const paidByOwn=transact(s2,{type:'execute',lineId:'reserved',amount:1500,source:'a:a',complete:false,date:'2026-11-04'},'paid-own');
+  expect(report(paidByOwn).reimbursements).toMatchObject([{source:{source:'r:r'},destination:{id:'a'},amount:1500,suggested:1500}]);
+  const settled=transact(paidByOwn,{type:'transfer',source:'r:r',destination:'a:a',amount:1500,date:'2026-11-05'},'own-repay');
+  expect(reserveUse(settled.months[settled.selected],'r')).toEqual({spent:1500,withdrawn:1500});
+  expect(report(settled).reimbursements).toEqual([]);
+
+  // Explicit shortfall split does not generate a reimbursement back to the depleted reserve.
+  const s3=setup();
+  s3.months[s3.selected].initials['r:r']=1000;
+  const split=transact(s3,{type:'execute',lineId:'reserved',amount:4000,source:'r:r',complete:true,date:'2026-11-04',shortfall:{available:1000,secondSource:'a:b'}},'split');
+  expect(report(split).reimbursements).toEqual([]);
 });

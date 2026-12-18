@@ -166,6 +166,11 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
   const goals=reserveForm?savingGoals(m,reserveForm.id):[];
   const enteredAmount=(()=>{try{return parseMoney(value('amount'));}catch{return null;}})();
   const correction=modal?.kind==='correct'?m.events.find(e=>e.id===modal.eventId):undefined;
+  const transferSource=modal?.kind==='transfer'||(modal?.kind==='correct'&&correction?.type==='transfer')?value('source'):'';
+  const transferDestination=modal?.kind==='transfer'||(modal?.kind==='correct'&&correction?.type==='transfer')?value('destination'):'';
+  const transferReserve=transferSource.startsWith('r:')?s.reserves.find(r=>rid(r.id)===transferSource):undefined;
+  const transferViaBank=transferReserve&&transferDestination.startsWith('a:')&&transferDestination!==aid(transferReserve.accountId)
+    ?aid(transferReserve.accountId):'';
   const finishMovement=value('complete')==='true';
   const expenseRemainder=modal?.kind==='payment'&&selectedLine?.kind==='expense'&&selectedLine.plan!==null&&
     !selectedLine.variable&&finishMovement&&enteredAmount!==null
@@ -200,7 +205,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
     }:null;
   const operationSources=modal?.kind==='payment'
     ?[value('source'),...(selectedLine?.kind==='saving'&&selectedLine.reserveId?[rid(selectedLine.reserveId)]:[])]
-    :modal?.kind==='transfer'?[value('source'),value('destination')]
+    :modal?.kind==='transfer'||(modal?.kind==='correct'&&correction?.type==='transfer')?[value('source'),...(transferViaBank?[transferViaBank]:[]),value('destination')]
     :modal?.kind==='save'&&!savingWithoutTransfer?[value('source'),savingBank,savingSource]
     :reserveBankMigration?.needsCurrentInitial?[aid(reserveBankMigration.newAccountId)]
     :immediate?[effectiveSource]:[];
@@ -270,14 +275,16 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
   function openCorrection(entry:Event){
     const deltas=Object.entries(entry.deltas);
     const funding=entry.saving?.transferId ? m.events.find(e=>e.id===entry.saving!.transferId) : undefined;
-    const source=entry.reserveShortfall?.source??entry.reconciliation?.source
+    const linkedTransfer=entry.type==='transfer'&&entry.transferLink?.withdrawalId?entry.transferLink:undefined;
+    const source=linkedTransfer?.origin??entry.reserveShortfall?.source??entry.reconciliation?.source
       ??(funding?Object.entries(funding.deltas):[]).find(([,n])=>n<0)?.[0]
       ??deltas.find(([,n])=>n<0)?.[0]
       ??deltas[0]?.[0]??'';
-    const amount=entry.totalObservation?.observed??entry.reconciliation?.observed??entry.purchaseAmount??
+    const destination=linkedTransfer?.destination??deltas.find(([,n])=>n>0)?.[0]??'';
+    const amount=linkedTransfer?(entry.deltas[linkedTransfer.destination]??0):entry.totalObservation?.observed??entry.reconciliation?.observed??entry.purchaseAmount??
       (entry.type==='transfer'?(deltas.find(([,n])=>n>0)?.[1]??0):entry.amount+(entry.saving?.extra??0));
     setValues({source,date:entry.date,amount:inputMoney(amount),note:entry.note,description:entry.description??'',
-      destination:deltas.find(([,n])=>n>0)?.[0]??'',complete:String(!!entry.complete),
+      destination,complete:String(!!entry.complete),
       [`shortfall:${source}`]:entry.reserveShortfall?(deltas.find(([id])=>id!==source)?.[0]??'unassigned'):''});
     setError('');setErrorCode('');
     setModal({kind:'correct',eventId:entry.id,requestId:newRequestId(),revision:store.revision,
@@ -412,7 +419,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
         const details={amount:amount(),date:value('date'),source:value('source')};
         const complete=value('complete')==='true';
         let replacement:FinancialAction;
-        if(correction.type==='transfer')replacement={...details,type:'transfer',destination:value('destination')};
+        if(correction.type==='transfer'){const initials=collectInitials();replacement={...details,type:'transfer',destination:value('destination'),...(Object.keys(initials).length?{initials}:{})};}
         else if(correction.type==='adjustment')replacement={...details,type:'reconcile',note:value('note')};
         else if(correction.type==='saving')replacement={...details,type:'save',
           reserveId:correction.saving?.reserveId??correction.line!.reserveId!,lineId:correction.lineId,complete};
@@ -968,7 +975,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
           </div>
         </section>
       </>}
-      {screen==='accounts'&&funding&&<><AccountFunding memory={memory} space={space} report={funding} month={m} open={fundingOpen} onOpenChange={setFundingOpen} busy={busy} uncertain={uncertain} readOnly={readOnly} disabled={busy||uncertain||conflict||!store.inboxReady} revision={store.revision} outdated={store.outdated} dateDefault={dateDefault()} refresh={store.refresh} retry={async()=>{const {committed}=await store.retry();notify(committed?'Gravação local confirmada sem duplicar efeitos.':'Tentativa encerrada sem efeito.');return committed;}} onPrepare={(account,amount,source,date)=>{open('transfer',{returnTo:'funding-launch'});setValues(v=>({...v,source:aid(source.id),destination:aid(account.id),amount:inputMoney(amount),date}));}} onRecord={async(action,revision)=>{await run(action,`${action.routes.length} ${action.routes.length===1?'transferência registada':'transferências registadas'} localmente.`,undefined,revision);}}/><section className="metrics account-totals" aria-label="Totais de contas e poupanças">
+      {screen==='accounts'&&funding&&<><AccountFunding memory={memory} space={space} report={funding} month={m} open={fundingOpen} onOpenChange={setFundingOpen} busy={busy} uncertain={uncertain} readOnly={readOnly} disabled={busy||uncertain||conflict||!store.inboxReady} revision={store.revision} outdated={store.outdated} dateDefault={dateDefault()} refresh={store.refresh} retry={async()=>{const {committed}=await store.retry();notify(committed?'Gravação local confirmada sem duplicar efeitos.':'Tentativa encerrada sem efeito.');return committed;}} onPrepare={(account,amount,source,date)=>{open('transfer',{returnTo:'funding-launch'});setValues(v=>({...v,source,destination:aid(account.id),amount:inputMoney(amount),date}));}} onRecord={async(action,revision)=>{await run(action,`${action.routes.length} ${action.routes.length===1?'transferência registada':'transferências registadas'} localmente.`,undefined,revision);}}/><section className="metrics account-totals" aria-label="Totais de contas e poupanças">
           {catalogTotals.map(({label,keys,unit,tone,icon})=>{
             const amounts=keys.flatMap(key=>{const current=balance(m,key);return current===null?[]:[current];});
             const total=amounts.length||!keys.length?sum(amounts):null;
@@ -1245,7 +1252,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
         {amountField('Montante a associar (€)')}
         <p className="preview">A associação atualiza o objetivo. O saldo do banco e o total acumulado da poupança mantêm-se.</p>
       </>}
-      {modal.kind==='transfer'&&<><p>Operação entre contas próprias ou poupanças. Não cria receita nem despesa. A devolução de uma poupança à conta principal é uma transferência distinta.</p>{sourceField()}{sourceField('Destino','destination')}{value('destination')&&<p className="preview">Destino do registo · <strong>{sourceName(value('destination'))}</strong></p>}{amountField()}{dateField}</>}
+      {modal.kind==='transfer'&&<><p>Operação entre contas próprias ou poupanças. Não cria receita nem despesa. Para transferir de uma poupança para outro banco, o sistema regista automaticamente a devolução e a transferência.</p>{sourceField()}{sourceField('Destino','destination')}{value('destination')&&<p className="preview">Destino do registo · <strong>{sourceName(value('destination'))}</strong></p>}{transferViaBank&&<div className="preview saving-preview"><h3>Efeitos do registo</h3><p>Devolução de {sourceName(value('source'))} para {sourceName(transferViaBank)}{enteredAmount!==null?`: ${money(enteredAmount)}`:''}.</p><p>Transferência própria de {sourceName(transferViaBank)} para {sourceName(value('destination'))}{enteredAmount!==null?`: ${money(enteredAmount)}`:''}.</p><p>O saldo de {sourceName(transferViaBank)} mantém-se após os dois passos.</p></div>}{amountField()}{dateField}</>}
       {modal.kind==='link'&&reminder&&<>
         <p><strong>{reminder.name}</strong> · {dateLabel(reminder.date)} · {money(reminder.amount)}</p>
         <label>Movimento existente<Select options={linkOptions.map(l=>({id:l.id,name:`${l.name} · ${nameOf(l.accountId)} · ${money(l.plan)}`}))}

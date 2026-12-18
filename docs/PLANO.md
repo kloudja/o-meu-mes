@@ -71,6 +71,6 @@ Só por pedido separado: importação de extratos, ligações aos bancos, fatura
 Importação única da folha Novembro para a base habitual a pedido do utilizador em 07/11/2026. O plano mensal e a referência do Excel estão disponíveis em **Mês**. Consulte o documento interno `IMPORTACAO_NOVEMBRO.md`.
 
 
-## Pedido específico de acesso doméstico — 04–05/11/2026
+## Pedido específico de acesso doméstico — 04–05/11/2026 (Encerrado em 17/12/2026)
 
-Trabalho autorizado pelo [prompt de acesso doméstico](../prompts/MOBILE_E_REDE_DOMESTICA.md). Entrada HTTPS, sessão pessoal, lista curta de equipamentos, adaptação móvel e ensaio SQLite isolado em preparação e validação. A configuração da rede e os resultados estão nos documentos internos `REDE_DOMESTICA.md` e `MOBILE_REDE_RESULTADOS.md`. Foram confirmados a configuração Windows, o arranque manual da tarefa e o acesso por HTTPS num dos telemóveis. Ficaram pendentes a validação no segundo telemóvel, o arranque ao iniciar sessão e os restantes testes físicos.
+**Estado: Encerrado em 17/12/2026.** Trabalho histórico autorizado pelo [prompt de acesso doméstico](../prompts/MOBILE_E_REDE_DOMESTICA.md). A configuração LAN no Windows (IPv4 estático manual reposto para DHCP, regra da firewall `Omeumes-Home-HTTPS-8443`, tarefa agendada `O meu mes - Ensaio domestico`, 4 certificados antigos em `CurrentUser\My` e pasta `%LOCALAPPDATA%\O-meu-mes-rede`) foi totalmente revertida e o utilizador confirmou ligação normal a outras redes. No PC mantém-se apenas o arranque local habitual em `http://127.0.0.1:3000/` via `Iniciar.cmd` com a base habitual. Registo histórico da configuração e resultados anteriores em `REDE_DOMESTICA.md` e `MOBILE_REDE_RESULTADOS.md`.

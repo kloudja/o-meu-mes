@@ -334,3 +334,85 @@ for (const funding of ['poupança', 'conta', 'por atribuir', 'segunda origem por
     expect(balance(saved, aid(otherBank.id))).toBe(1000);
   });
 }
+
+test('transferência direta de poupança para outro banco repõe compra e preserva objetivo do mês', async ({ page, finance }, info) => {
+  const moeyR = { id: 'moey-r', name: 'Moey Ricardo', restricted: false, color: '#6eaaa6' };
+  const moeyS = { id: 'moey-s', name: 'Moey Susana', restricted: false, color: '#b3a1bb' };
+  const natal = { id: 'natal', name: 'Natal', accountId: moeyR.id };
+  const natalGoal = { id: 'save-natal', name: 'Reforçar Natal', kind: 'saving' as const, plan: 10000, accountId: moeyR.id, categoryId: '', reserveId: natal.id };
+  const natalExpense = { id: 'natal-exp', name: 'Prendas de Natal', kind: 'expense' as const, plan: 8000, accountId: moeyR.id, categoryId: '', reserveId: natal.id };
+  await finance.setup([
+    { type: 'month', period },
+    { type: 'account', account: moeyR },
+    { type: 'account', account: moeyS },
+    { type: 'reserve', reserve: natal },
+    { type: 'line', line: natalGoal },
+    { type: 'line', line: natalExpense },
+    { type: 'initial', source: aid(moeyR.id), amount: 20000 },
+    { type: 'initial', source: aid(moeyS.id), amount: 15000 },
+    { type: 'initial', source: rid(natal.id), amount: 10000 },
+  ], period);
+  await page.setViewportSize({ width: 1366, height: 844 });
+  await page.goto('/');
+  await page.locator('.app-shell[data-ready="true"]').waitFor();
+
+  const dialog = page.getByRole('dialog');
+  await goToScreen(page, 'Poupanças');
+  const card = page.locator('#reserve-natal');
+  await card.getByRole('button', { name: 'Poupar', exact: true }).click();
+  await expect(dialog.getByLabel('Montante (€)', { exact: true })).toHaveValue('100,00');
+  await dialog.getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await goToScreen(page, 'Plano e movimentos');
+  await page.getByTestId(`line-${natalExpense.id}`).getByRole('button', { name: 'Detalhe de Prendas de Natal' }).click();
+  await dialog.getByRole('button', { name: 'Registar pagamento por outro banco' }).click();
+  await dialog.getByLabel('Montante (€)', { exact: true }).fill('50');
+  await dialog.getByLabel('Banco de onde saiu o dinheiro', { exact: true }).fill('Moey Susana');
+  await dialog.getByRole('option', { name: 'Moey Susana', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Confirmar registo' }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await goToScreen(page, 'Contas');
+  await page.getByRole('button', { name: 'Transferir entre contas' }).click();
+  await dialog.getByLabel('Origem', { exact: true }).fill('Natal');
+  await dialog.getByRole('option', { name: 'Poupança · Natal (Moey Ricardo)', exact: true }).click();
+  await dialog.getByLabel('Destino', { exact: true }).fill('Moey Susana');
+  await dialog.getByRole('option', { name: 'Moey Susana', exact: true }).click();
+  await dialog.getByLabel('Montante (€)', { exact: true }).fill('50');
+  const preview = dialog.locator('.saving-preview');
+  await expect(preview).toContainText('Devolução de Poupança · Natal (Moey Ricardo) para Moey Ricardo: 50,00');
+  await expect(preview).toContainText('Transferência própria de Moey Ricardo para Moey Susana: 50,00');
+  await expect(preview).toContainText('O saldo de Moey Ricardo mantém-se após os dois passos.');
+  await dialog.screenshot({ path: info.outputPath('transferencia-direta-poupanca.png') });
+  await dialog.getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+
+  const accountBalance = (name: string) =>
+    page.locator('.account-card').filter({ has: page.getByText(name, { exact: true }) }).locator('.balance-value');
+  await expect(accountBalance('Moey Ricardo')).toContainText('100,00');
+  await expect(accountBalance('Moey Susana')).toContainText('150,00');
+
+  await goToScreen(page, 'Poupanças');
+  await expect(card.locator('.balance-value')).toContainText('150,00');
+  await expect(value(card, reinforced)).toHaveText(euros('100,00'));
+  await expect(value(card, 'Falta poupar')).toHaveText(euros('0,00'));
+  await expect(value(card, spent)).toHaveText(euros('50,00'));
+  await expect(value(card, returned)).toHaveText(euros('0,00'));
+  await card.getByText('Histórico da poupança', { exact: true }).click();
+  await expect(card).toContainText('Destino: Moey Susana · Com transferência própria associada');
+  await card.screenshot({ path: info.outputPath('poupanca-natal-apos-reposicao.png') });
+
+  await card.locator('.history > div').filter({ hasText: 'Destino: Moey Susana' }).getByRole('button', { name: 'Corrigir', exact: true }).click();
+  await expect(dialog.getByLabel('Montante (€)', { exact: true })).toHaveValue('50,00');
+  await dialog.getByLabel('Montante (€)', { exact: true }).fill('45');
+  await dialog.getByRole('button', { name: 'Confirmar', exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card.locator('.balance-value')).toContainText('155,00');
+  await expect(value(card, spent)).toHaveText(euros('45,00'));
+
+  await card.locator('.history > div').filter({ hasText: 'Destino: Moey Susana' }).last().getByRole('button', { name: 'Anular', exact: true }).click();
+  await card.getByRole('button', { name: 'Confirmar anulação', exact: true }).click();
+  await expect(card.locator('.balance-value')).toContainText('200,00');
+  await expect(value(card, spent)).toHaveText(euros('0,00'));
+});

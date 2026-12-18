@@ -1,6 +1,6 @@
 # O meu mês — Backlog consolidado de melhorias, correções e prompts de execução
 
-**Última atualização:** 17/12/2026 — **Baseline atual:** `origin/master` em `93c980b` (04/12/2026), com as frentes **`G1`–`G5` concluídas** e publicadas em produção (`https://omeumes.pt`).  
+**Última atualização:** 18/12/2026 — **Baseline atual:** `origin/master` com as frentes **`G1`–`G5` concluídas** e publicadas em produção (`https://omeumes.pt`), **`LAN-REVERT` concluída** e **`MSI-01` concluída e integrada** sobre `5be989e`.  
 **Regra de sincronização entre PCs (`AGENTS.md`):** este ficheiro é a fonte única de verdade partilhada via Git entre computadores. Antes de começar qualquer tarefa, confirmar `git status --short`, fazer `git fetch origin` e alinhar com `origin/master`; ao concluir uma frente, tarefa ou operação de VPS/host, atualizar os estados aqui e registar o commit/data antes de sincronizar.
 
 Este documento consolida:
@@ -51,11 +51,11 @@ Este documento consolida:
 | **G3** | `T07` + `T08` + `T09` | Resiliência de email Brevo, logging estruturado, scripts de deploy/backup/Docker, `.dockerignore` e hardening auth/CSP | ✅ **Concluída** (`df692f2`, 03/12/2026; scripts instalados na VPS em 17/12/2026) | Em `origin/master` e VPS |
 | **G4** | `T04` + `T05` + `T06` | Bugs críticos de estado frontend, perda silenciosa de erros, `Choice` combobox, `MonthField`/`DateField`, acesso `reader` e confirmações destrutivas | ✅ **Concluída** (`5b8ff5b`, 03/12/2026) | Em `origin/master` e produção |
 | **G5** | `T10` + `T11` + `T12` | Cabeçalho/sidebar unificados, menu 8 itens, `Definições`, scroll/CTA móvel em `<dialog>`, WCAG 2.1 AA, limpeza CSS e remoção do Tailwind não usado | ✅ **Concluída** (`93c980b`, 04/12/2026) | Em `origin/master` e produção |
-| **LAN-REVERT** | Reversão de rede no portátil MSI | Reverter integralmente as alterações de acesso doméstico LAN Windows (firewall, tarefa agendada, proxy/certificados/restrições de rede) para restaurar acesso normal a qualquer rede e só depois encerrar em `docs/PLANO.md` | ⏳ **Pendente** (no portátil MSI) | Fazer **1.º** no portátil MSI antes de integrar `MSI-01` |
-| **MSI-01** | Trabalho local de 17/12/2026 (13 ficheiros no MSI) | Transferências diretas de poupança para outro banco (via conta principal / `transferLink`, com correção/anulação ligadas) + sugestão de reposição de poupança quando despesa de poupança é paga por outro banco | 🔄 **Por integrar em `origin/master`** | Reaplicar/fundir no MSI sobre `origin/master` (`G1`–`G5`) |
+| **LAN-REVERT** | Reversão de rede no portátil Windows | Reverter integralmente as alterações de acesso doméstico LAN Windows (firewall, tarefa agendada, IP estático/certificados/restrições de rede) para restaurar acesso normal a qualquer rede e encerrar em `docs/PLANO.md` | ✅ **Concluída** (17/12/2026) | Ligação normal a outras redes confirmada; `Iniciar.cmd` preservado |
+| **MSI-01** | Trabalho local de 17/12/2026 (13 ficheiros) | Transferências diretas de poupança para outro banco (via conta principal / `transferLink`, com correção/anulação ligadas e compatibilidade `OMM-002`) + sugestão de reposição de poupança quando despesa de poupança é paga por outro banco | ✅ **Concluída** (18/12/2026, sobre `5be989e`) | Em `origin/master`; validada com toda a bateria de testes |
 | **VPS-OPS** | Operações root-owned + validações VPS (`docs/DEPLOYMENT.md`) | Caddy (G2), scripts `omeumes-deploy`/`omeumes-backup` (G3) e backup cifrado `age` fora da VPS concluídos e validados em 17/12/2026 (cifragem `age` também ativa em `predeploy-*`); falta ensaio de restauro integral na VPS, validações pós-deploy pendentes e opcional `OMEUMES_RIGHTS_CONTACT` | ⏳ **Em curso** (SSH na VPS) | Executar ensaio de restauro antes de dados reais na VPS |
-| **G6** | `T13` + `T14` + `T15` + `T16` | Polimento diário de UX (`Mês`, `Plano`, `Poupanças`, `Histórico`, Perfil/convites), copy PT-PT uniforme e fuso `Europe/Lisbon` | ⏳ **Pendente** | Executar após integrar `MSI-01` (mexe em `FinanceWorkspace.tsx`) |
-| **INV-07 / INV-08** | Pontos 7 e 8 do backlog local do MSI | **INV-07:** passo opcional de convite após criar 1.º mês (com «Saltar este passo»); **INV-08 (8.1–8.4):** área visual para mensagem de convite, botão `Email` com `mailto:` pré-preenchido, aceitação separada da privacidade e envio de convite por email na app | ⏳ **Pendente** | Consolidar detalhes completos no MSI ao sincronizar |
+| **G6** | `T13` + `T14` + `T15` + `T16` | Polimento diário de UX (`Mês`, `Plano`, `Poupanças`, `Histórico`, Perfil/convites), copy PT-PT uniforme e fuso `Europe/Lisbon` | ⏳ **Pendente** | Executar após sincronizar `MSI-01` (mexe em `FinanceWorkspace.tsx`) |
+| **INV-07 / INV-08** | Pontos 7 e 8 (`8.1`–`8.4`) do backlog de convites | **INV-07:** passo opcional de convite após criar 1.º mês (com «Saltar este passo»); **INV-08 (`8.1`–`8.4`):** área visual para mensagem de convite, botão `Email` com `mailto:` pré-preenchido, percurso/ligação de aceitação separada da privacidade e envio de convite por email na app | ⏳ **Pendente** | Especificação consolidada na Secção `5.2` |
 | **T17** | Decomposição modular de `FinanceWorkspace.tsx` | Partir `FinanceWorkspace.tsx` em subcomponentes coesos sem alterar comportamento nem fronteiras | ⏳ **Pendente (opcional)** | **Por último**, só após estabilizar `MSI-01`, `G6` e `INV-07/08` |
 
 ### Matriz individual (`OMM-001`, `OMM-002`, `T01`–`T17` e pendências entre dispositivos)
@@ -81,11 +81,11 @@ Este documento consolida:
 | **T15** | **P1/P2 Média** | ⏳ **Pendente** (`G6`) | Reordenação do Perfil + CTA `"Abrir espaço"` após convite, guia inicial em espaço vazio, explicação dos rádios e pílulas em móvel | Orquestrador principal |
 | **T16** | **P2 Média** | ⏳ **Pendente** (`G6`) | Registo uniforme PT-PT (`tu` vs `você`), remoção de copy `"local"`, `monthLabel(pendingPeriod)`, notas dev e fuso `Europe/Lisbon` | Orquestrador principal / delegação isolada |
 | **T17** | **P2 Opcional** | ⏳ **Pendente (opcional)** | Decomposição modular de `FinanceWorkspace.tsx` após estabilizar `MSI-01`, `G6` e `INV-07/08` | Orquestrador principal + delegação estrutural |
-| **LAN-REVERT** | **P1 Alta** | ⏳ **Pendente (MSI)** | Reverter todas as alterações de acesso doméstico LAN no portátil Windows (firewall, tarefa agendada, proxy/certificados) e encerrar em `docs/PLANO.md` | Executar 1.º no portátil MSI |
-| **MSI-01** | **P1 Alta** | 🔄 **Em integração (MSI)** | Transferência direta de poupança para outro banco (`transferLink`, correção/anulação ligadas) + reposição sugerida de poupança | Reaplicar sobre `origin/master` no MSI |
+| **LAN-REVERT** | **P1 Alta** | ✅ **Concluída** (17/12/2026) | Reverter todas as alterações de acesso doméstico LAN no portátil Windows (firewall, tarefa agendada, IP estático/certificados) e encerrar em `docs/PLANO.md` | Concluída e confirmada ligação normal a outras redes |
+| **MSI-01** | **P1 Alta** | ✅ **Concluída** (18/12/2026, sobre `5be989e`) | Transferência direta de poupança para outro banco (`transferLink`, correção/anulação ligadas) + reposição sugerida de poupança | Em `origin/master` |
 | **VPS-OPS** | **P1 Alta** | ⏳ **Em curso (VPS)** | Caddy (G2), scripts (G3) e 1.º backup cifrado `age` fora da VPS concluídos e validados em 17/12/2026; falta ensaio de restauro integral na VPS, validações pós-deploy e opcional `OMEUMES_RIGHTS_CONTACT` | Comandos SSH em `docs/DEPLOYMENT.md` |
-| **INV-07** | **P2 Média** | ⏳ **Pendente** | Passo opcional de convite depois de criar o primeiro mês (com «Saltar este passo») | Detalhar a partir das notas do MSI |
-| **INV-08** | **P2 Média** | ⏳ **Pendente** | Área visual da mensagem de convite (`8.1`), `Email` com `mailto:` (`8.2`), aceitação separada da privacidade (`8.3`) e envio de convite por email na app (`8.4`) | Detalhar a partir das notas do MSI |
+| **INV-07** | **P2 Média** | ⏳ **Pendente** | Passo opcional de convite depois de criar o primeiro mês (com «Saltar este passo») | Especificação na Secção `5.2` |
+| **INV-08** | **P2 Média** | ⏳ **Pendente** | Área visual da mensagem de convite (`8.1`), `Email` com `mailto:` (`8.2`), aceitação separada da privacidade (`8.3`) e envio de convite por email na app (`8.4`) | Especificação na Secção `5.2` |
 
 ---
 
@@ -334,14 +334,14 @@ Verificação obrigatória:
 
 ## 5.1. Frentes e pendências adicionais sincronizadas entre dispositivos
 
-1. **`LAN-REVERT` — Reverter acesso doméstico LAN no portátil Windows (⏳ Pendente no portátil MSI):**
-   - Reverter integralmente todas as alterações aplicadas no portátil para acesso pela rede doméstica (regras da Firewall do Windows, tarefa agendada, proxy/Caddy local, certificados ou restrições de interface/rede que impeçam ligação a outras redes) para restaurar acesso normal a qualquer rede.
-   - Só após confirmação do utilizador de que a ligação a outras redes voltou ao normal, marcar o processo de acesso doméstico como encerrado em `docs/PLANO.md` e atualizar este ficheiro.
+1. **`LAN-REVERT` — Reverter acesso doméstico LAN no portátil Windows (✅ Concluída em 17/12/2026):**
+   - Revertidas integralmente as alterações de acesso pela rede doméstica no Windows: interface `Wi-Fi` reposta para DHCP e DNS automáticos, regra de firewall `Omeumes-Home-HTTPS-8443` removida, tarefa agendada `O meu mes - Ensaio domestico` removida, certificados antigos do ensaio removidos de `CurrentUser\My` e pasta de configuração LAN removida.
+   - Ligação normal a outras redes confirmada pelo utilizador; arranque local habitual via `Iniciar.cmd` (`http://127.0.0.1:3000/`) preservado e processo de acesso doméstico marcado como encerrado em `docs/PLANO.md` e `docs/MOBILE_REDE_RESULTADOS.md`.
 
-2. **`MSI-01` — Transferências diretas de poupança para outro banco e sugestão de reposição (🔄 Por integrar no portátil MSI):**
-   - Trabalho local de 17/12/2026 em 13 ficheiros (`engine.ts`, `funding.ts`, `model.ts`, `projections.ts`, `versions.ts`, `AccountFunding.tsx`, `FinanceWorkspace.tsx`, `MonthFunding.tsx`, `MovementHistory.tsx` e 4 ficheiros de testes).
+2. **`MSI-01` — Transferências diretas de poupança para outro banco e sugestão de reposição (✅ Concluída em 18/12/2026 sobre `5be989e`):**
+   - Reaplicada e integrada nos 13 ficheiros (`model.ts`, `projections.ts`, `funding.ts`, `engine.ts`, `versions.ts`, `AccountFunding.tsx`, `FinanceWorkspace.tsx`, `MonthFunding.tsx`, `MovementHistory.tsx` e 4 ficheiros de testes) em cima de `origin/master` (`5be989e`, `G1`–`G5`), preservando todas as correções de `G1` (`OMM-001`, `OMM-002` — incluindo migração de banco de poupanças com `transferLink`, `T03`), `G4` (confirmação em 2 passos ao anular e acesso `reader`) e `G5`.
    - Permite transferências diretas de uma poupança para outro banco (passando pela conta principal via `transferLink`, com correção/anulação ligadas) e sugere reposição de poupança quando uma despesa de poupança é paga por outro banco.
-   - Deve ser reaplicado/integrado no portátil MSI em cima de `origin/master` (`G1`–`G5`), validado com toda a bateria de testes e sincronizado via Git.
+   - Validada com `quality`, `typecheck`, `build`, `test` (240), `test:integration` (61) e `test:e2e` (149) e sincronizada em `origin/master`.
 
 3. **`VPS-OPS` — Manutenção manual root-owned e validações na VPS (⏳ Em curso):**
    - ✅ Aplicar `deploy/Caddyfile` e `deploy/route-app.caddy.example` (G2: `X-Client-IP`, HSTS, `Permissions-Policy`, cache `/_next/static/*`) — concluído na VPS em 17/12/2026.
@@ -349,10 +349,74 @@ Verificação obrigatória:
    - ✅ Configurar backup cifrado `age` fora da VPS (`/etc/omeumes/backup-recipients.txt`), gerar 1.º backup offsite, validar hash e testar desencriptação (cifragem `age` também ativa em `predeploy-*`) — concluído em 17/12/2026.
    - ⏳ Pendente: ensaio de restauro integral na VPS (`docs/DEPLOYMENT.md` secção 7), validações pós-deploy pendentes e opcional `OMEUMES_RIGHTS_CONTACT` em `/etc/omeumes/app.env`.
 
-4. **`INV-07` e `INV-08` — Melhorias de convites herdadas do backlog local (⏳ Pendente):**
+4. **`INV-07` e `INV-08` — Melhorias de convites (⏳ Pendente):**
    - **`INV-07`:** oferecer um passo opcional de convite depois de criar o primeiro mês (com «Saltar este passo»).
-   - **`INV-08` (`8.1`–`8.4`):** melhorar o fluxo de convite — área visual própria para a mensagem (`8.1`), botão `Email` com `mailto:` pré-preenchido (`8.2`), texto/ligação de aceitação separada da privacidade (`8.3`) e botão «Enviar convite por email» diretamente pela aplicação (`8.4`).
-   - *(Consolidar aqui os detalhes completos quando o portátil MSI sincronizar.)*
+   - **`INV-08` (`8.1`–`8.4`):** melhorar o fluxo de convite — área visual própria para a mensagem (`8.1`), botão `Email` com `mailto:` pré-preenchido (`8.2`), percurso e ligação de aceitação separada da privacidade (`8.3`) e botão «Enviar convite por email» diretamente pela aplicação (`8.4`).
+   - Especificação técnica detalhada, dependências e critérios de verificação consolidados na **Secção 5.2** abaixo.
+
+---
+
+## 5.2. Especificações consolidadas de `INV-07` e `INV-08` (`8.1`–`8.4`)
+
+### Ordem e dependências recomendadas
+
+1. **`8.1` — Dar à mensagem de convite uma área própria:** independente (aproveita a hierarquia de `SharingPanel.tsx`).
+2. **`8.3` — Criar um percurso claro de aceitação:** independente de `8.1`; **concluir antes de `8.2` e `8.4`** para que os três canais (cópia manual, rascunho `mailto:` e envio direto por email) partilhem exatamente a mesma mensagem e ligação de aceitação.
+3. **`8.2` — Abrir um email pronto a rever e enviar:** concluir `8.3` primeiro (e preferencialmente `8.1` para integrar na área final).
+4. **`8.4` — Enviar o convite por email na aplicação:** concluir `8.3` primeiro (`8.2` é independente do transporte e pode coexistir com este botão).
+5. **`7` (`INV-07`) — Oferecer convite após criar o primeiro mês:** concluir `8.1` e `8.3` primeiro para reutilizar o percurso final (`8.2` e `8.4` são opcionais para este passo).
+
+### `INV-08.1` (`8.1`) — Dar à mensagem de convite uma área própria
+
+- **Problema:** o prazo de validade aparece acima de um painel que mistura a caixa de texto «Mensagem do convite», o código, a ligação de privacidade, os botões de cópia e os canais de partilha, sem limite visual claro nem agrupamento intuitivo das ações.
+- **Requisitos:**
+  - Em `SharingPanel.tsx` e `InviteText.tsx`, separar visualmente: (1) geração do convite, (2) prazo de validade, (3) texto destinado ao destinatário e (4) ações de cópia e partilha.
+  - Tornar o rótulo da `<textarea>` visível e dar à caixa de texto um limite visual inequívoco.
+  - Agrupar as ações de forma a perceber o que cada botão faz, mantendo copiar código, copiar mensagem, ocultar código e partilha nativa quando disponível.
+- **Verificação:** testar texto longo, quebra de linhas em móvel (`360`/`390 px`), foco e feedback de cópia, incluindo alternativa manual.
+
+### `INV-08.3` (`8.3`) — Explicar como se aceita o convite e criar percurso claro
+
+- **Problema:** o único URL visível na mensagem de convite aponta para a página de privacidade, levando destinatários a interpretá-lo como o link para criar conta.
+- **Requisitos:**
+  - Definir uma mensagem reutilizável com uma ação principal clara (**«Aceitar convite»**) e ligação própria para abrir e aceitar o convite.
+  - Explicar claramente como entrar ou criar conta com o email convidado e indicar explicitamente que a aceitação dá acesso ao espaço e a todo o seu histórico.
+  - Identificar a ligação de privacidade separadamente (nunca confundida com a ação principal).
+  - Rever o percurso em `InviteText.tsx`, `IdentityApp.tsx`, `IdentityForm.tsx` e `AcceptInvite.tsx`, aproveitando a entrada por código e a confirmação explícita.
+  - Usar o endereço de acesso configurado para o destinatário; se existir apenas loopback, explicar a limitação e disponibilizar o código sem inventar ou publicar um domínio.
+  - **Segurança:** evitar expor o código do convite em registos de acesso e garantir que abrir a ligação, por si só, nunca concede acesso sem autenticação e aceitação explícita.
+- **Verificação:** testar abrir a ligação sem sessão, entrar ou registar-se com o email convidado, retomar e aceitar; cobrir conta errada, convite expirado e convite revogado.
+
+### `INV-08.2` (`8.2`) — Abrir um email pronto a enviar (`mailto:`)
+
+- **Problema:** ao clicar em «Email», o rascunho abre vazio sem destinatário, assunto nem corpo do convite.
+- **Requisitos:**
+  - Substituir o `mailto:` vazio em `InviteText.tsx` por um rascunho com destinatário do convite emitido, assunto e corpo comuns ao `8.3`.
+  - Obter o email a partir do convite correspondente emitido, sem depender de texto editado depois da emissão.
+  - Codificar corretamente acentos, quebras de linha e símbolos do URL, apresentando o URL completo para que o cliente de correio o torne clicável e a pessoa possa rever e enviar sem copiar/colar.
+  - Manter a cópia manual caso não exista aplicação de correio associada.
+- **Verificação:** validar em teste automatizado o destinatário, assunto, corpo descodificado, ligação de aceitação e privacidade separada (sem enviar correio real em testes; distinguir verificação da string `mailto:` da abertura/clicabilidade num cliente real).
+
+### `INV-08.4` (`8.4`) — Enviar o convite por email com um botão na aplicação
+
+- **Requisitos:**
+  - Disponibilizar o botão **«Enviar convite por email»** como ação explícita sobre um convite ativo (distinta de emitir/criar o convite), usando a mensagem e ligação do `8.3`.
+  - Avaliar a reutilização do transporte Brevo e da caixa de correio de testes de `src/modules/identity/mail.mjs` (mantendo separados os desafios de identidade).
+  - Verificar como o código é protegido após emissão e como o servidor obtém os dados necessários sem guardar códigos em claro por conveniência.
+  - Validar no servidor permissões do utilizador no espaço, validade do convite, estado não revogado/expirado e destinatário; impedir envios duplicados em duplo clique.
+  - Distinguir aceitação pelo serviço de entrega comprovada; confirmar o envio na UI ou, em falha/resposta incerta, mostrar erro claro e ação adequada sem regenerar o convite.
+  - Atualizar a documentação de partilha e segurança (`docs/multiutilizador/*`) afetada.
+- **Verificação:** testar sucesso, indisponibilidade do serviço, repetição/duplo clique, convite revogado e falta de permissão com transporte simulado (sem credenciais reais nem envios externos).
+
+### `INV-07` (`7`) — Oferecer um passo opcional de convite depois de criar o primeiro mês
+
+- **Problema:** no ecrã «Ainda sem meses» (`FinanceApp.tsx`), criar o primeiro mês leva diretamente para o espaço, pelo que o utilizador pode não reparar que podia convidar alguém durante a configuração.
+- **Requisitos:**
+  - Apresentar um passo opcional de convite imediatamente após a confirmação da criação do primeiro mês, apenas a utilizadores com permissão para convidar no espaço.
+  - Reutilizar o fluxo final de convite e as permissões do espaço, permitindo gerar e consultar/copiar (e enviar se disponível) o convite antes de continuar, ou escolher **«Saltar este passo»** e entrar logo no espaço.
+  - O mês já criado deve permanecer acessível mesmo se a geração do convite falhar.
+  - Evitar repetir este passo na utilização diária após existir histórico de meses e impedir criação duplicada de mês ou convite por duplo clique.
+- **Verificação:** testar criação + convite, «Saltar este passo», falha na emissão do convite mantendo o mês disponível, repetição da criação, confirmação incerta, recarregamento de página, editor sem permissão de convite e abertura de espaço já com meses.
 
 ---
 

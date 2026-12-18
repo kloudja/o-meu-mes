@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { examples } from '../fixtures';
-import { activeEvents, balance, budgetRemainder, completed, dueDate, initialPlan, obligations, pending, realized, savingPending, sourceTotals, summary, totalUnallocated, transact, DomainError, type Action, type FinancialAction } from '../../src/modules/finance/domain/engine';
+import { activeEvents, balance, budgetRemainder, completed, dueDate, initialPlan, obligations, pending, realized, reserveUse, savingPending, sourceTotals, summary, totalUnallocated, transact, DomainError, type Action, type FinancialAction } from '../../src/modules/finance/domain/engine';
 import { aid, rid, type State } from '../../src/modules/finance/domain/model';
 import { monthLabel, parseMoney } from '../../src/modules/finance/domain/money';
 import { sum } from '../../src/modules/finance/domain/validation';
@@ -59,6 +59,59 @@ describe('Correções e anulações — resultados independentes',()=>{
   it('devolução da reserva ao principal é distinta da despesa e anulável',()=>{
     let s=act(examples(),transfer(R,M,5000),'return');expect(balance(month(s),R)).toBe(25000);expect(balance(month(s),M)).toBe(105000);expect(realized(month(s),'health')).toBe(0);
     s=act(s,{type:'void',id:'return'});expect(balance(month(s),R)).toBe(30000);expect(balance(month(s),M)).toBe(100000);
+  });
+  it('transferência direta de poupança para outro banco executa devolução e transferência atomicamente, mesmo com banco intermédio a zero',()=>{
+    let s=examples();month(s).initials[M]=0;
+    const totalBefore=sourceTotals(s,month(s)).wealth;
+    s=act(s,transfer(R,B,5000),'cross-transfer');
+    expect(balance(month(s),R)).toBe(25000);
+    expect(balance(month(s),M)).toBe(0);
+    expect(balance(month(s),B)).toBe(30000);
+    expect(sourceTotals(s,month(s)).wealth).toBe(totalBefore);
+    expect(reserveUse(month(s),'em')).toEqual({spent:0,withdrawn:5000});
+
+    // Cannot correct the auxiliary withdrawal event directly, nor void if destination spent the funds.
+    rejected(s,{type:'correct',id:'cross-transfer:withdrawal',replacement:transfer(R,B,4000)},'DEPENDENCY');
+    const spentDest=act(s,pay('mimos',28000,B),'spend-dest');
+    rejected(spentDest,{type:'void',id:'cross-transfer'},'DEPENDENCY');
+    rejected(spentDest,{type:'void',id:'cross-transfer:withdrawal'},'DEPENDENCY');
+
+    // Correcting via main transfer updates both linked steps atomically.
+    s=act(s,{type:'correct',id:'cross-transfer',replacement:transfer(R,B,3000)},'correct-cross');
+    expect(balance(month(s),R)).toBe(27000);
+    expect(balance(month(s),M)).toBe(0);
+    expect(balance(month(s),B)).toBe(28000);
+
+    // Voiding via the withdrawal event reverses both linked events atomically.
+    s=act(s,{type:'void',id:'correct-cross:withdrawal'},'void-via-withdrawal');
+    expect(balance(month(s),R)).toBe(30000);
+    expect(balance(month(s),M)).toBe(0);
+    expect(balance(month(s),B)).toBe(25000);
+    expect(activeEvents(month(s))).toHaveLength(0);
+  });
+  it('transferência direta de poupança para outro banco conta como gasto da poupança quando repõe despesa prevista nessa poupança',()=>{
+    let s=examples();
+    s=act(s,pay('health',4000,B),'paid-health-b');
+    s=act(s,transfer(R,B,6000),'repay-and-extra');
+    // 40 € repaid the expense planned in 'em', 20 € was extra returned to B.
+    expect(reserveUse(month(s),'em')).toEqual({spent:4000,withdrawn:6000});
+  });
+  it('migrar banco de poupança (OMM-002) preserva saldos quando existem transferências diretas transferLink',()=>{
+    let s=examples();
+    s=act(s,transfer(R,B,5000),'cross-to-b');
+    expect(balance(month(s),R)).toBe(25000);
+    expect(balance(month(s),M)).toBe(100000);
+    expect(balance(month(s),B)).toBe(30000);
+    // Migrar reserva 'em' de Moey R (M) para ActivoBank S (B)
+    s=act(s,{type:'reserve',reserve:{id:'em',name:'Fundo Emergência',accountId:'act-s'}},'migrate-em-to-b');
+    expect(balance(month(s),R)).toBe(25000);
+    expect(balance(month(s),M)).toBe(100000);
+    expect(balance(month(s),B)).toBe(30000);
+    // Voltar a migrar para Moey R (M) recupera os dois passos originais
+    s=act(s,{type:'reserve',reserve:{id:'em',name:'Fundo Emergência',accountId:'moey-r'}},'migrate-em-back');
+    expect(balance(month(s),R)).toBe(25000);
+    expect(balance(month(s),M)).toBe(100000);
+    expect(balance(month(s),B)).toBe(30000);
   });
   it('100 - 40, conferência 55 = -5; corrigir para 58 = -2; anular = 60',()=>{
     let s=act(small(),pay('services',4000));s=act(s,reconcile(),'adjustment');s=act(s,reconcile(),'adjustment');

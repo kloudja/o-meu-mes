@@ -18,7 +18,7 @@ interface Props {
   memory:FinanceMemory;space:string;month:Month;open:boolean;onOpenChange:(open:boolean)=>void;
   report:ReturnType<typeof accountFunding>;
   busy:boolean;uncertain:boolean;readOnly:boolean;disabled:boolean;dateDefault:string;revision?:number;outdated?:boolean;
-  onPrepare:(account:Account,amount:number,source:Account,date:string)=>void;
+  onPrepare:(account:Account,amount:number,source:string,date:string)=>void;
   onRecord:(action:Batch,revision?:number)=>Promise<void>;
   refresh?:()=>Promise<Confirmed|false>;retry?:()=>Promise<boolean>;
 }
@@ -56,7 +56,7 @@ function FundingReview({memory,space,month,report,onOpenChange,busy,uncertain,re
   const sameMonth=review.period===month.period;
   const changed=!sameMonth||canonical(routes)!==canonical(transferRoutes(report.suggestions));
   const altered=sameMonth&&suggestions.flatMap(previous=>{
-    const next=report.suggestions.find(route=>route.source.id===previous.source.id&&route.destination.id===previous.destination.id);
+    const next=report.suggestions.find(route=>route.source.source===previous.source.source&&route.destination.id===previous.destination.id);
     return next&&next.amount!==previous.amount?[{previous,next}]:[];
   })[0];
   const stale=changed||error?.code==='CONFLICT'||error?.code==='BATCH_CHANGED';
@@ -115,25 +115,25 @@ function FundingReview({memory,space,month,report,onOpenChange,busy,uncertain,re
       <section className="funding-routes" aria-label="Transferências sugeridas">
         <h3>Transferências sugeridas</h3>
         {suggestions.map(route=>{
-          const repayment=reimbursements.find(row=>row.source.id===route.source.id&&row.destination.id===route.destination.id);
+          const repayment=reimbursements.find(row=>row.source.source===route.source.source&&row.destination.id===route.destination.id);
           const toReimburse=repayment?.suggested??0;
-          return <article className="funding-route" key={JSON.stringify([route.source.id,route.destination.id])} data-testid={`route-${route.source.id}-${route.destination.id}`}>
+          return <article className="funding-route" key={JSON.stringify([route.source.source,route.destination.id])} data-testid={`route-${route.source.kind==='reserve'?`r-${route.source.id}`:route.source.id}-${route.destination.id}`}>
           <div><p className="funding-direction"><strong>{route.source.name}</strong><Icon name="arrow" size={16}/><strong>{route.destination.name}</strong></p><p className="funding-amount">{money(route.amount)}</p>
             {repayment&&toReimburse>0&&<><p>Reposição de pagamentos</p><PaymentReasons reasons={repayment.reasons} limit={toReimburse}/></>}
             {route.amount>toReimburse&&<p>{money(route.amount-toReimburse)} para compromissos por realizar</p>}
           </div>
-          <button type="button" className="button small" disabled={writeBlocked||!sameMonth} onClick={()=>{onOpenChange(false);onPrepare(route.destination,route.amount,route.source,date);}}>Preparar esta transferência</button>
+          <button type="button" className="button small" disabled={writeBlocked||!sameMonth} onClick={()=>{onOpenChange(false);onPrepare(route.destination,route.amount,route.source.source,date);}}>Preparar esta transferência</button>
         </article>;})}
-        {!suggestions.length&&<p>Não há transferências a sugerir entre contas à ordem.</p>}
+        {!suggestions.length&&<p>Não há transferências a sugerir.</p>}
       </section>
       {reimbursements.length>0&&<details className="funding-payment-details">
         <summary>Detalhe dos pagamentos por outra conta</summary>
-        <dl className="kv-list">{reimbursements.map(row=><div key={JSON.stringify([row.source.id,row.destination.id])}>
+        <dl className="kv-list">{reimbursements.map(row=><div key={JSON.stringify([row.source.source,row.destination.id])}>
           <dt>{row.source.name} → {row.destination.name}</dt><dd>{money(row.amount)} por repor</dd>
           <dd className="payment-reason-details"><PaymentReasons reasons={row.reasons}/></dd>
           {row.suggested<row.amount&&<small>{money(row.amount-row.suggested)} sem transferência sugerida</small>}
         </div>)}</dl>
-        <p>As sugestões usam o excedente disponível na conta prevista depois dos seus compromissos.</p>
+        <p>As sugestões usam o excedente disponível na conta ou poupança prevista depois dos seus compromissos.</p>
       </details>}
       <section className="funding-outstanding" aria-label="Valores por cobrir e por apurar">
         {remaining.filter(row=>row.amount!==null&&row.amount>0).map(row=><p className="warning" key={row.account.id} data-testid={`uncovered-${row.account.id}`}>Ainda faltam {money(row.amount)} em {row.account.name}.{row.account.archived?' Conta arquivada.':''}</p>)}

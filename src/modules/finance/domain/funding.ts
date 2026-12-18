@@ -1,25 +1,26 @@
-import { activeEvents, balance, obligations, pending, plannedSource } from './projections';
-import { aid, rid, type Month, type State } from './model';
+import { balance, obligations, pending, plannedSource, trackReimbursements } from './projections';
+import { aid, rid, type Month, type Reserve, type State } from './model';
 import { knownSum, sum } from './validation';
 
 export interface TransferRoute { source:string; destination:string; amount:number }
+export interface FundingOrigin {
+  id: string;
+  source: string;
+  name: string;
+  kind: 'account' | 'reserve';
+  accountId: string;
+  archived?: boolean;
+}
 interface PaymentReason { id:string; name:string; category?:string; description?:string; amount:number }
-interface ReimbursementRoute extends TransferRoute { reasons:PaymentReason[] }
 
-function offsetPayments(route:ReimbursementRoute,amount:number){
-  const covered=Math.min(route.amount,amount);
-  route.amount-=covered;
-  let remaining=covered;
-  for(const reason of route.reasons){
-    const part=Math.min(reason.amount,remaining);
-    reason.amount-=part;
-    remaining-=part;
-    if(!remaining)break;
-  }
-  return covered;
+function reserveOriginName(state:State,reserve:Reserve){
+  const bankName=state.accounts.find(a=>a.id===reserve.accountId)?.name??'Conta por indicar';
+  const duplicates=state.reserves.filter(x=>x.accountId===reserve.accountId&&x.name===reserve.name);
+  const label=duplicates.length<2?reserve.name:`${reserve.name} · Poupança ${duplicates.findIndex(x=>x.id===reserve.id)+1} de ${duplicates.length}`;
+  return `Poupança · ${label} (${bankName})`;
 }
 export const transferRoutes=(suggestions:ReturnType<typeof accountFunding>['suggestions']):TransferRoute[]=>
-  suggestions.map(({source,destination,amount})=>({source:aid(source.id),destination:aid(destination.id),amount}));
+  suggestions.map(({source,destination,amount})=>({source:source.source,destination:aid(destination.id),amount}));
 
 export function reserveFunding(state:State,month:Month){
   return state.reserves.flatMap(reserve=>{
@@ -43,69 +44,74 @@ export function accountFunding(state:State,month:Month){
     const surplus=current===null||required===null?null:Math.max(0,sum([current,-required]));
     return [{account,expenses,savings,required,current,transfer,surplus}];
   });
+  const accountOrigin=(account:State['accounts'][number]):FundingOrigin=>({
+    id:account.id,source:aid(account.id),name:account.name,kind:'account',accountId:account.id,archived:account.archived,
+  });
+  const reserveOrigin=(reserve:Reserve):FundingOrigin|undefined=>{
+    const bank=state.accounts.find(a=>a.id===reserve.accountId);
+    if(!bank||bank.restricted)return undefined;
+    return {
+      id:reserve.id,source:rid(reserve.id),name:reserveOriginName(state,reserve),kind:'reserve',accountId:reserve.accountId,archived:bank.archived,
+    };
+  };
   const unassigned=month.lines.filter(l=>l.kind!=='income'&&!state.accounts.some(a=>a.id===l.accountId)&&pending(month,l)!==0);
   const reserves=reserveFunding(state,month);
   const donors=accounts.filter(r=>!r.account.archived&&r.surplus!==null&&r.surplus>0).map(r=>({account:r.account,available:r.surplus!}));
-  const suggestions:{source:State['accounts'][number];destination:State['accounts'][number];amount:number}[]=[];
-  const remaining=accounts.map(row=>({account:row.account,amount:row.transfer}));
-  const events=activeEvents(month);
-  const reductions=new Map<string,number>();
-  for(const event of events){
-    if(event.type!=='total'||event.amount>=0)continue;
-    for(const [id,n] of Object.entries(event.allocations??{}))reductions.set(id,sum([reductions.get(id)??0,n]));
-  }
-  const paidOutsidePlan=new Map<string,ReimbursementRoute>();
-  const routeKey=(from:string,to:string)=>JSON.stringify([from,to]);
-  for(const event of events){
-    const from=Object.keys(event.deltas).find(key=>key.startsWith('a:')&&event.deltas[key]<0);
-    if(!from)continue;
-    if(event.type==='transfer'){
-      const to=Object.keys(event.deltas).find(key=>key.startsWith('a:')&&event.deltas[key]>0);
-      if(to){
-        const key=routeKey(from,to);
-        const route=paidOutsidePlan.get(key);
-        if(route)offsetPayments(route,-event.deltas[from]);
-      }
-    }else if(event.amount>0&&(event.type==='execution'||event.type==='total')){
-      const line=event.line??month.lines.find(l=>l.id===event.lineId);
-      if(line?.kind!=='expense'||line.reserveId||!line.accountId||aid(line.accountId)===from)continue;
-      const planned=aid(line.accountId);
-      let amount=sum([-event.deltas[from],-(reductions.get(event.id)??0)]);
-      if(amount<=0)continue;
-      const opposite=paidOutsidePlan.get(routeKey(from,planned));
-      if(opposite)amount-=offsetPayments(opposite,amount);
-      const key=routeKey(planned,from);
-      const route=paidOutsidePlan.get(key)??{source:planned,destination:from,amount:0,reasons:[]};
-      if(amount>0){
-        route.amount=sum([route.amount,amount]);
-        route.reasons.push({id:event.id,name:line.name,category:state.categories.find(c=>c.id===line.categoryId)?.name,description:event.description,amount});
-      }
-      paidOutsidePlan.set(key,route);
-    }
-  }
-  const reimbursements=[...paidOutsidePlan.values()].flatMap(route=>{
-    const source=principalAccounts.find(account=>aid(account.id)===route.source);
-    const destination=principalAccounts.find(account=>aid(account.id)===route.destination);
-    return source&&destination&&route.amount>0?[{source,destination,amount:route.amount,suggested:0,reasons:route.reasons.filter(reason=>reason.amount>0)}]:[];
+  const reserveDonors=state.reserves.flatMap(reserve=>{
+    const bank=state.accounts.find(a=>a.id===reserve.accountId);
+    if(!bank||bank.restricted)return [];
+    const current=balance(month,rid(reserve.id)),required=obligations(month,rid(reserve.id));
+    const surplus=current===null||required===null?null:Math.max(0,sum([current,-required]));
+    const bankBalance=balance(month,aid(reserve.accountId));
+    return [{reserve,bank,current,required,surplus,bankBalance,available:!bank.archived&&surplus!==null?surplus:0}];
   });
-  const addSuggestion=(donor:typeof donors[number],row:typeof remaining[number],amount:number)=>{
-    const route=suggestions.find(r=>r.source===donor.account&&r.destination===row.account);
+  const suggestions:{source:FundingOrigin;destination:State['accounts'][number];amount:number}[]=[];
+  const remaining=accounts.map(row=>({account:row.account,amount:row.transfer}));
+  const tracked=trackReimbursements(month);
+  const reimbursements=tracked.routes.flatMap(route=>{
+    const source=route.source.startsWith('a:')
+      ?(()=>{const acc=principalAccounts.find(a=>aid(a.id)===route.source);return acc?accountOrigin(acc):undefined;})()
+      :(()=>{const res=state.reserves.find(r=>rid(r.id)===route.source);return res?reserveOrigin(res):undefined;})();
+    const destination=principalAccounts.find(account=>aid(account.id)===route.destination);
+    if(!source||!destination||route.amount<=0)return [];
+    const reasons:PaymentReason[]=route.reasons.map(reason=>({
+      id:reason.id,
+      name:reason.line.name,
+      category:state.categories.find(c=>c.id===reason.line.categoryId)?.name,
+      description:reason.description,
+      amount:reason.amount,
+    }));
+    return [{source,destination,amount:route.amount,suggested:0,reasons}];
+  });
+  const addSuggestion=(origin:FundingOrigin,pool:{available:number},row:typeof remaining[number],amount:number)=>{
+    const route=suggestions.find(r=>r.source.source===origin.source&&r.destination===row.account);
     if(route)route.amount=sum([route.amount,amount]);
-    else suggestions.push({source:donor.account,destination:row.account,amount});
-    donor.available-=amount;
+    else suggestions.push({source:origin,destination:row.account,amount});
+    pool.available-=amount;
     if(row.amount!==null)row.amount=Math.max(0,row.amount-amount);
   };
   // Allocate reimbursements first, while protecting the donor's own remaining plan.
   // Prefer extending an existing route, then covering the remainder from one account.
   if(!unassigned.length){
     for(const reimbursement of reimbursements){
-      const donor=donors.find(d=>d.account===reimbursement.source);
       const row=remaining.find(r=>r.account===reimbursement.destination);
-      if(!donor||!row||row.account.archived||balance(month,aid(row.account.id))===null)continue;
-      const amount=Math.min(donor.available,reimbursement.amount);
-      if(amount>0){
-        addSuggestion(donor,row,amount);
-        reimbursement.suggested=amount;
+      if(!row||row.account.archived||balance(month,aid(row.account.id))===null)continue;
+      if(reimbursement.source.kind==='account'){
+        const donor=donors.find(d=>d.account.id===reimbursement.source.id);
+        if(!donor)continue;
+        const amount=Math.min(donor.available,reimbursement.amount);
+        if(amount>0){
+          addSuggestion(reimbursement.source,donor,row,amount);
+          reimbursement.suggested=amount;
+        }
+      }else{
+        const rDonor=reserveDonors.find(d=>d.reserve.id===reimbursement.source.id);
+        if(!rDonor||reimbursement.source.archived||(reimbursement.source.accountId!==row.account.id&&rDonor.bankBalance===null))continue;
+        const amount=Math.min(rDonor.available,reimbursement.amount);
+        if(amount>0){
+          addSuggestion(reimbursement.source,rDonor,row,amount);
+          reimbursement.suggested=amount;
+        }
       }
     }
     const shortages=remaining.filter(row=>row.amount!==null&&row.amount>0&&!row.account.archived);
@@ -115,10 +121,10 @@ export function accountFunding(state:State,month:Month){
       shortages.sort((a,b)=>Number(a.amount!>largest)-Number(b.amount!>largest));
     }
     for(const row of shortages){
-      const existing=donors.filter(donor=>suggestions.some(route=>route.source===donor.account&&route.destination===row.account));
+      const existing=donors.filter(donor=>suggestions.some(route=>route.source.source===aid(donor.account.id)&&route.destination===row.account));
       for(const donor of existing){
         const take=Math.min(row.amount!,donor.available);
-        if(take>0)addSuggestion(donor,row,take);
+        if(take>0)addSuggestion(accountOrigin(donor.account),donor,row,take);
       }
       if(row.amount===0)continue;
       const needed=row.amount!;
@@ -126,13 +132,13 @@ export function accountFunding(state:State,month:Month){
       if(shortages.length>1)eligible.sort((a,b)=>a.available-b.available);
       const covering=eligible[0];
       if(covering){
-        addSuggestion(covering,row,needed);
+        addSuggestion(accountOrigin(covering.account),covering,row,needed);
         continue;
       }
       const largestFirst=[...donors].sort((a,b)=>b.available-a.available);
       for(const donor of largestFirst){
         const take=Math.min(row.amount!,donor.available);
-        if(take>0)addSuggestion(donor,row,take);
+        if(take>0)addSuggestion(accountOrigin(donor.account),donor,row,take);
         if(row.amount===0)break;
       }
     }
