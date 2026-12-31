@@ -448,7 +448,10 @@ it('A12/A13: processos concorrentes guardam uma referência e abrem um único m�
   ]);
   for (const result of openings) {
     const month = result.state.months[nextPeriod];
-    expect(month.lines.map((line) => [line.id, line.plan])).toEqual([['plano-anual', 4000]]);
+    expect(month.lines.map((line) => [line.id, line.plan])).toEqual([
+      ['plano-anual', 4000],
+      ['occ:aviso:' + nextPeriod, 100],
+    ]);
     expect(month.occurrences.map((occurrence) => occurrence.id)).toEqual(['aviso:' + nextPeriod]);
     expect(month.initials[bank]).toBe(28500);
     expect(month.events).toEqual([]);

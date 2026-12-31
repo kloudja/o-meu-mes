@@ -694,6 +694,7 @@ it('dois titulares usam o mesmo período e só leem ou confirmam recursos própr
         expect(januaryState.initials).toEqual({ [origin]: 9600, [other]: 4400, [pot]: null });
         expect(januaryState.lines.map((row: { id: string; plan: number }) => [row.id, row.plan])).toEqual([
           ['compras', 5100],
+          ['occ:lembrete:2029-01', 123],
         ]);
         expect(januaryState.occurrences.map((row: { id: string }) => row.id)).toEqual(['lembrete:2029-01']);
         expect(
