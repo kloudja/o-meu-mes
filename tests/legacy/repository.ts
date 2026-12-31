@@ -9,7 +9,9 @@ export { load, persist, type Fault } from './state-tables';
 export type { Command, Confirmed } from '../../src/modules/finance/contracts/command';
 
 export class Repository {
-  constructor(readonly path=databasePath(),readonly fault?:Fault){}
+  readonly path:string;
+  readonly fault?:Fault;
+  constructor(path=databasePath(),fault?:Fault){this.path=path;this.fault=fault;}
   read(period?:string):Confirmed{
     const db=connect(this.path);
     try{db.exec('BEGIN');const result=load(db,period);db.exec('COMMIT');return result;}finally{db.close();}

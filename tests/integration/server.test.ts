@@ -12,7 +12,7 @@ import { balance, realized, type Action } from '../../src/modules/finance/domain
 const P='2026-11',A='a:act-r',B='a:act-s';
 const pay=(amount:number):Action=>({type:'execute',lineId:'food',amount,source:A,date:`${P}-02`,complete:false});
 function start(path:string) {
-  const child=fork('tests/integration/finance-worker.mjs',[path],{execArgv:['--experimental-transform-types'],silent:true});
+  const child=fork('tests/integration/finance-worker.mjs',[path],{silent:true});
   return {child};
 }
 async function ask(child:ChildProcess,payload:object):Promise<Response> {

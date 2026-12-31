@@ -1,5 +1,6 @@
 export class DomainError extends Error {
-  constructor(public code:string,message:string){super(message);this.name='DomainError';}
+  code:string;
+  constructor(code:string,message:string){super(message);this.code=code;this.name='DomainError';}
 }
 export function fail(code:string,message:string):never {throw new DomainError(code,message);}
 export function integer(n:number):number {
