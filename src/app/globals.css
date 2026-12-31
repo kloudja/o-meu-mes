@@ -1016,6 +1016,20 @@ select.select {
   margin-left: 0;
 }
 
+.month-danger-bar {
+  margin-top: 8px;
+}
+
+.sync-callout {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+}
+
+.sync-callout > p {
+  flex: 1 1 240px;
+}
+
 /* Month funding panel */
 .month-funding {
   margin-bottom: 16px;
@@ -2162,6 +2176,14 @@ select.select {
   justify-content: flex-end;
   flex-wrap: wrap;
   max-width: 440px;
+}
+
+.definition-actions {
+  display: flex;
+  gap: 8px 14px;
+  align-items: center;
+  flex-shrink: 0;
+  flex-wrap: wrap;
 }
 
 .recurring-actions .text-button {
@@ -3678,19 +3700,25 @@ dialog > form {
     gap: 14px;
   }
 
-  .recurring-row {
+  .recurring-row,
+  .definition-row {
     flex-direction: column;
   }
 
-  .recurring-actions {
+  .recurring-actions,
+  .definition-actions {
     width: 100%;
     max-width: none;
     gap: 4px 12px;
     justify-content: flex-start;
   }
 
-  .recurring-actions > .text-button {
+  .recurring-actions > .text-button,
+  .definition-actions > .text-button,
+  .definition-actions > .button,
+  .sync-callout > .button {
     width: auto;
+    min-height: 44px;
     text-align: left;
   }
 

@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { examples } from '../fixtures';
-import { balance, budgetRemainder, dueDate, transact } from '../../src/modules/finance/domain/engine';
+import { balance, budgetRemainder, dueDate, missingMonthDefinitions, transact } from '../../src/modules/finance/domain/engine';
 import { knownBankAvailability } from '../../src/modules/finance/domain/funding';
 
 it.each([
@@ -12,7 +12,7 @@ it.each([
   expect(dueDate({...examples().recurring[0],date},period)).toBe(expected);
 });
 
-it('fixa o mês e a data dos lembretes e impede segunda associação à mesma despesa',()=>{
+it('fixa o mês e a data dos recorrentes, impede segunda associação e entra automaticamente em meses novos',()=>{
   const original=examples();
   const period=original.selected;
   const linked=transact(original,{type:'occurrence',id:`car-annual:${period}`,mode:'link',lineId:'insurance'},'link');
@@ -22,23 +22,78 @@ it('fixa o mês e a data dos lembretes e impede segunda associação à mesma de
   const future=transact(revised,{type:'month',period:'2027-11'},'open');
   expect(future.months[period]).toEqual(captured.months[period]);
   expect(future.months[period].snapshot?.reminderDates).toEqual({insurance:'2026-11-20'});
-  expect(future.months['2027-11'].occurrences.find(o=>o.definitionId==='car-annual')).toMatchObject({date:'2027-11-29',amount:null,state:'open'});
+  expect(future.months['2027-11'].occurrences.find(o=>o.definitionId==='car-annual')).toMatchObject({date:'2027-11-29',amount:null,state:'linked',lineId:'occ:car-annual:2027-11'});
+  expect(future.months['2027-11'].lines.find(l=>l.id==='occ:car-annual:2027-11')).toMatchObject({name:'Seguro revisto',plan:null,dueDate:'2027-11-29'});
   expect(future.recurring[2].date).toBe('2026-11-29');
 });
 
-it('adiciona um lembrete sem montante nem conta sem criar gasto ou presumir zero',()=>{
+it('adiciona um recorrente ativo sem montante nem conta diretamente ao mês aberto e aos novos meses sem presumir zero',()=>{
   const original=examples();
   const definition={id:'unknown',name:'Serviço fictício',date:'2026-11-30',frequency:'monthly' as const,active:true,amount:null,accountId:''};
   const defined=transact(original,{type:'recurring',definition},'define');
+  expect(defined.months['2026-11'].lines.find(l=>l.id==='occ:unknown:2026-11')).toMatchObject({plan:null,accountId:'',dueDate:'2026-11-30'});
+  expect(defined.months['2026-11'].occurrences.find(o=>o.id==='unknown:2026-11')).toMatchObject({state:'linked',lineId:'occ:unknown:2026-11'});
   const withReserve=transact(defined,{type:'recurring',definition:{...definition,id:'reserve-only',reserveId:'car'}},'with-reserve');
   expect(withReserve.recurring.at(-1)?.accountId).toBe('moey-r');
   const december=transact(withReserve,{type:'month',period:'2026-12'},'open');
-  const added=transact(december,{type:'occurrence',id:'unknown:2026-12',mode:'add'},'add');
-  const month=added.months['2026-12'];
-  expect(month.lines.find(l=>l.id==='occ:unknown:2026-12')).toMatchObject({plan:null,accountId:''});
+  const month=december.months['2026-12'];
+  expect(month.lines.find(l=>l.id==='occ:unknown:2026-12')).toMatchObject({plan:null,accountId:'',dueDate:'2026-12-30'});
   expect(month.events).toEqual([]);
-  expect(month.initials).toEqual(december.months['2026-12'].initials);
-  expect(knownBankAvailability(added,month)).toMatchObject({amount:null,partial:false});
+  expect(knownBankAvailability(december,month)).toMatchObject({amount:null,partial:false});
+});
+
+it('nova definição do Modelo Base entra no mês aberto; edição só afeta próximos meses; syncMonthPlan carrega em falta sem duplicar',()=>{
+  let state=examples();
+  state=transact(state,{type:'month',period:'2027-01'},'open-jan');
+  const decBefore=structuredClone(state.months['2026-11']);
+  const newBase={id:'internet',name:'Fibra',kind:'expense' as const,plan:3500,accountId:'act-r',categoryId:'cat-comunicacoes'};
+  state=transact(state,{type:'line',target:'base',line:newBase},'add-base');
+  expect(state.months['2027-01'].lines.find(l=>l.id==='internet')).toMatchObject({name:'Fibra',plan:3500});
+  expect(state.months['2026-11']).toEqual(decBefore);
+  state=transact(state,{type:'line',target:'base',line:{...newBase,plan:4200}},'edit-base');
+  expect(state.months['2027-01'].lines.find(l=>l.id==='internet')?.plan).toBe(3500);
+
+  // Simular mês criado antes de existir Modelo Base/Recorrentes
+  state.months['2027-01'].lines=[];
+  state.months['2027-01'].occurrences=[];
+  const missing=missingMonthDefinitions(state,state.months['2027-01']);
+  expect(missing.base.length).toBe(state.base.length);
+  expect(missing.recurring.map(r=>r.id)).toEqual(['google']);
+  state=transact(state,{type:'syncMonthPlan'},'sync-1');
+  expect(state.months['2027-01'].lines.some(l=>l.id==='internet')).toBe(true);
+  expect(state.months['2027-01'].lines.some(l=>l.id==='occ:google:2027-01')).toBe(true);
+  const countAfterSync=state.months['2027-01'].lines.length;
+  // Remover uma linha e voltar a sincronizar não a recria nem duplica existentes
+  state=transact(state,{type:'removeLine',id:'internet'},'rem-internet');
+  state=transact(state,{type:'syncMonthPlan'},'sync-2');
+  expect(state.months['2027-01'].lines).toHaveLength(countAfterSync-1);
+});
+
+it('elimina pagamentos recorrentes e qualquer mês permitindo recriar o mesmo período limpo',()=>{
+  let state=examples();
+  // Eliminar recorrente com ocorrência aberta em 2026-11 dispensa-a e impede futuras gerações
+  state=transact(state,{type:'deleteRecurring',id:'google'},'del-rec');
+  expect(state.recurring.some(r=>r.id==='google')).toBe(false);
+  expect(state.months['2026-11'].occurrences.find(o=>o.definitionId==='google')?.state).toBe('dismissed');
+
+  // Criar 2026-12, guardar snapshot e eliminar 2026-12
+  state=transact(state,{type:'month',period:'2026-12'},'open-12');
+  expect(state.months['2026-12'].occurrences.some(o=>o.definitionId==='google')).toBe(false);
+  state=transact(state,{type:'snapshot',date:'2026-12-01'},'snap-12');
+  state=transact(state,{type:'deleteMonth',period:'2026-12'},'del-12');
+  expect(state.months['2026-12']).toBeUndefined();
+  expect(state.selected).toBe('2026-11');
+
+  // Eliminar também o último mês deixa selected vazio
+  state=transact(state,{type:'deleteMonth',period:'2026-11'},'del-11');
+  expect(state.selected).toBe('');
+  expect(Object.keys(state.months)).toEqual([]);
+
+  // Recriar 2026-12 limpo funciona sem conflito
+  state=transact(state,{type:'month',period:'2026-12'},'reopen-12');
+  expect(state.selected).toBe('2026-12');
+  expect(state.months['2026-12'].snapshot).toBeUndefined();
+  expect(state.months['2026-12'].lines.length).toBe(state.base.length);
 });
 
 it('separa sobra líquida da disponibilidade bancária e assinala valores por indicar',()=>{

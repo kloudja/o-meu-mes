@@ -19,6 +19,7 @@ import { MonthField } from './MonthField';
 import { RecurringPayments } from './RecurringPayments';
 import type { FinanceModal as Modal, FinanceMemory } from '../client/draft';
 import { previousPeriod } from '../domain/projections';
+import { dueDate as recurringDueDate, missingMonthDefinitions } from '../domain/months';
 import { MoneyInput } from './MoneyInput';
 import { MovementList } from './MovementList';
 import { ActiveMovementFilters, defaultMovementView, MovementFilters } from './MovementFilters';
@@ -96,6 +97,11 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
   },[error,errorAttempt,busy]);
   useEffect(()=>{if(globalError)document.getElementById('workspace-error')?.scrollIntoView({block:'center'});},[globalError]);
   const m=s.months[s.selected];
+  const missingDefs=missingMonthDefinitions(s,m);
+  const syncMonthPlan=()=>safe(
+    {type:'syncMonthPlan'},
+    `${missingDefs.total} ${missingDefs.total===1?'definição carregada':'definições carregadas'} no plano de ${monthLabel(m.period)}.`,
+  );
   const hasInvestment=m.lines.some(l=>l.kind==='investment');
   const reserveWarnings=screen==='savings'?reserveFunding(s,m):[];
   const funding=screen==='accounts'?accountFunding(s,m):null;
@@ -408,8 +414,18 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
         const period=value('period');
         validPeriod(period);
         action={type:'month',period};
-        feedback='Mês criado com o Modelo Base e os saldos conhecidos do mês anterior.';
+        feedback='Mês criado com o Modelo Base, os pagamentos recorrentes devidos e os saldos conhecidos do mês anterior.';
         if(store.periods.includes(period))feedback='Mês reaberto com os dados guardados.';
+        break;
+      }
+      case 'deleteMonth':{
+        action={type:'deleteMonth',period:m.period};
+        feedback=`Mês ${monthLabel(m.period)} eliminado. Os restantes meses e definições mantêm-se.`;
+        break;
+      }
+      case 'deleteRecurring':{
+        action={type:'deleteRecurring',id};
+        feedback='Pagamento recorrente eliminado.';
         break;
       }
       case 'initial':action={type:'initial',source:modal.source!,amount:savingsInitial&&!value('amount').trim()?defaultReserveInitial(s,m,modal.source!.slice(2)):amount()};break;
@@ -460,7 +476,9 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
           execution={amount:actual,date:value('date'),source:effectiveSource,shortfall:collectShortfall(),initials:collectInitials(),description:variable?value('description').trim():undefined,reserveAfter:collectReserveAfter()};
         }
         action={type:'line',target:modal.target,reserveFundingAccountId:!modal.target&&kind==='expense'&&reserve?(value('reserveFundingAccountId')||undefined):undefined,line:{id,name,kind,plan:cents,accountId:account,categoryId:category,reserveId:kind==='saving'||kind==='expense'?reserve||undefined:undefined,variable,dueDate:modal.target?undefined:dueDate()},execution};
-        if(modal.target==='base')feedback='Modelo Base guardado para os meses ainda por criar.';
+        if(modal.target==='base')feedback=modal.id
+          ?'Modelo Base atualizado para os próximos meses.'
+          :`Adicionado ao Modelo Base e ao plano de ${monthLabel(m.period)}.`;
         else if(execution&&kind==='income')feedback=`${name} · ${money(execution.amount)} recebidos em ${dateLabel(execution.date)} · ${sourceName(execution.source)}. Gravação local confirmada.`;
         else if(!modal.target&&kind==='expense'&&reserve&&reservePreview?.allocation){
           feedback=reservePreview.allocation.extraNeeded>0
@@ -510,8 +528,15 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
           definition.reminderText=reminderText;
           definition.reminderDays=Number(value('reminderDays'));
         }
+        const oldRecurring=modal.id?s.recurring.find(x=>x.id===modal.id):undefined;
+        const entersCurrentMonth=definition.active
+          &&(!oldRecurring||!oldRecurring.active||!recurringDueDate(oldRecurring,m.period))
+          &&!!recurringDueDate(definition,m.period)
+          &&!m.occurrences.some(o=>o.id===`${definition.id}:${m.period}`);
         action={type:'recurring',definition};
-        feedback='Definição do pagamento recorrente guardada.';
+        feedback=entersCurrentMonth
+          ?`Pagamento recorrente guardado e adicionado ao plano de ${monthLabel(m.period)}.`
+          :'Definição do pagamento recorrente guardada.';
         break;
       }
       case 'account':{
@@ -558,6 +583,12 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
       }
       if(action.type==='deleteAccount')requestAnimationFrame(()=>document.getElementById('bank-accounts-title')?.focus());
       if(action.type==='deleteReserve')requestAnimationFrame(()=>document.querySelector<HTMLElement>('.savings-toolbar button, .savings-toolbar input')?.focus());
+      if(action.type==='deleteMonth'){
+        memory.draft=undefined;
+        if(memory.funding?.period===action.period)memory.funding=undefined;
+        setScreen('month');
+        window.scrollTo({top:0});
+      }
       if(savingFromPlan&&modal.id)focusSavingDetail(modal.id);
     }
     if(modal.kind==='month'&&screen==='base'){setScreen('month');setTab('expense');window.scrollTo({top:0});}
@@ -875,6 +906,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
     {fieldError('GOAL')}</label>;
   const titles:Record<string,string>={
     month:'Criar ou abrir mês',
+    deleteMonth:`Apagar ${monthLabel(m.period)}`,
     initial:savingsInitial?'Introduzir Total Acumulado da Poupança':'Introduzir saldo inicial',
     reconcile:savingsInitial?'Atualizar montante total poupado':'Atualizar montante',
     payment:modal?.otherBank?'Registar pagamento por outro banco':selectedLine?.variable?'Registar gasto':selectedLine?.kind==='income'?'Registar recebimento':selectedLine?.kind==='investment'?'Registar investimento':'Pagamento parcial ou diferente',
@@ -884,7 +916,9 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
     detail:selectedLine?.name??'Detalhe',transfer:'Transferência própria',link:'Associar a movimento existente',
     accountHistory:modal?.source?`Movimentos de ${sourceName(modal.source)}`:'Movimentos da conta',
     correct:'Corrigir registo',
-    recurring:modal?.id?'Editar pagamento recorrente':'Novo pagamento recorrente',account:modal?.id?'Editar conta':'Adicionar conta',
+    recurring:modal?.id?'Editar pagamento recorrente':'Novo pagamento recorrente',
+    deleteRecurring:'Eliminar pagamento recorrente',
+    account:modal?.id?'Editar conta':'Adicionar conta',
     deleteAccount:'Eliminar conta',
     category:modal?.id?'Editar categoria':'Adicionar categoria',reserve:modal?.id?'Editar poupança':'Criar poupança',deleteReserve:'Eliminar poupança'
   };
@@ -945,8 +979,14 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
         expandedMetric={expandedMetric} setExpandedMetric={setExpandedMetric}
         sourceName={sourceName} reserveLabel={reserve=>`${reserveLabel(reserve)} · ${nameOf(reserve.accountId)}`} reserveWarningText={reserveWarningText}
         navigate={navigate} showPendingPlan={showPendingPlan}
-        onSnapshot={()=>safe({type:'snapshot',date:calendarDate()},'Plano inicial guardado localmente.')}/>}
+        onSnapshot={()=>safe({type:'snapshot',date:calendarDate()},'Plano inicial guardado localmente.')}
+        missingCount={missingDefs.total} onSyncPlan={()=>void syncMonthPlan()}
+        readOnly={readOnly} onDeleteMonth={()=>open('deleteMonth',{returnTo:'delete-month-button'})}/>}
       {screen==='plan'&&<>
+        {missingDefs.total>0&&!readOnly&&<div className="callout sync-callout" role="status">
+          <p>{missingDefs.total===1?'Existe':'Existem'} <strong>{missingDefs.total}</strong> {missingDefs.total===1?'definição do Modelo Base ou pagamento recorrente ainda ausente':'definições do Modelo Base ou pagamentos recorrentes ainda ausentes'} em {monthLabel(m.period)}.</p>
+          <button type="button" className="button small primary-soft" disabled={writeBlocked} onClick={()=>void syncMonthPlan()}>Carregar definições em falta</button>
+        </div>}
         <section className="panel plan-movements">
           <Tabs label="Tipos de movimento" panelId="movement-panel" className={monthKinds.length>3?'tabs tabs-with-investment':'tabs'}
             options={monthKinds.map(k=>({id:k,label:monthKindLabel[k],count:m.lines.filter(l=>l.kind===k).length}))}
@@ -1072,10 +1112,16 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
         </section>
       </>}
       {screen==='recurring'&&<RecurringPayments state={s} month={m} readOnly={readOnly} disabled={busy||uncertain||conflict||!store.inboxReady}
-        onEdit={id=>open('recurring',{id})} onLink={id=>open('link',{id})}
+        missingCount={missingDefs.recurring.length} onSyncPlan={()=>void syncMonthPlan()}
+        onEdit={id=>open('recurring',{id})} onDelete={id=>open('deleteRecurring',{id,returnTo:`delete-recurring-${id}`})}
+        onLink={id=>open('link',{id})}
         onResolve={(id,mode)=>safe({type:'occurrence',id,mode},mode==='add'?'Despesa adicionada ao plano. O pagamento continua por registar.':'Lembrete dispensado apenas neste mês.')}
         onView={id=>{navigate('plan');setTab('expense');open('detail',{id});}}/>}
-      {screen==='base'&&<><div className="callout"><Icon name="base"/><p>Os novos meses começam com estas definições. As alterações aplicam-se aos meses que ainda vai criar.</p></div>
+      {screen==='base'&&<><div className="callout"><Icon name="base"/><p>Novas definições entram automaticamente em {monthLabel(m.period)} e em todos os meses futuros. Edições aplicam-se aos próximos meses.</p></div>
+        {missingDefs.base.length>0&&!readOnly&&<div className="callout sync-callout" role="status">
+          <p><strong>{missingDefs.base.length}</strong> {missingDefs.base.length===1?'definição do Modelo Base ainda não está':'definições do Modelo Base ainda não estão'} em {monthLabel(m.period)}.</p>
+          <button type="button" className="button small primary-soft" disabled={writeBlocked} onClick={()=>void syncMonthPlan()}>Carregar em {monthLabel(m.period)}</button>
+        </div>}
         <div className="section-links">{modelKinds.map(k=><a key={k} href={`#base-${k}`}>{kindLabel[k]}</a>)}</div>
         {modelKinds.map(k=><section className="panel spaced monthly-section" id={`base-${k}`} key={k}>
           <div className="section-top"><h2>{kindLabel[k]}</h2><span className="tiny">{s.base.filter(l=>l.kind===k).length} no modelo</span></div>
@@ -1125,8 +1171,42 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
       </>}
       {modal.kind==='deleteAccount'&&<p>Eliminar definitivamente <strong>{nameOf(modal.id!)}</strong>? Para voltar a usá-la, terá de adicionar uma conta nova.</p>}
 
-      {modal.kind==='month'&&<><MonthField label="Mês" initialFocus value={value('period')} invalid={invalidField('PERIOD')} describedBy={invalidField('PERIOD')?'form-error':undefined} error={fieldError('PERIOD')} onChange={period=>set('period',period)}/>
-        <p className="preview" aria-live="polite">{store.periods.includes(value('period'))?'Já existe. Vai reabrir o plano, os lembretes e os registos guardados.':`Mês novo · ${s.base.length} definições do Modelo Base. ${store.periods.includes(previousPeriod(value('period')))?'Usa os saldos conhecidos das contas no mês anterior.':'Sem mês anterior, os saldos das contas ficam por indicar.'} As receitas entram como previstas.`}</p></>}
+      {modal.kind==='month'&&(()=>{
+        const targetPeriod=value('period');
+        const recurringDue=/^\d{4}-\d{2}$/.test(targetPeriod)?s.recurring.filter(r=>r.active&&recurringDueDate(r,targetPeriod)).length:0;
+        return <><MonthField label="Mês" initialFocus value={targetPeriod} invalid={invalidField('PERIOD')} describedBy={invalidField('PERIOD')?'form-error':undefined} error={fieldError('PERIOD')} onChange={period=>set('period',period)}/>
+          <p className="preview" aria-live="polite">{store.periods.includes(targetPeriod)?'Já existe. Vai reabrir o plano, os recorrentes e os registos guardados.':`Mês novo · ${s.base.length} definições do Modelo Base${recurringDue?` e ${recurringDue} ${recurringDue===1?'pagamento recorrente':'pagamentos recorrentes'}`:''}. ${store.periods.includes(previousPeriod(targetPeriod))?'Usa os saldos conhecidos das contas no mês anterior.':'Sem mês anterior, os saldos das contas ficam por indicar.'} As receitas entram como previstas.`}</p></>;
+      })()}
+      {modal.kind==='deleteMonth'&&(()=>{
+        const activeCount=activeEvents(m).length;
+        const initialCount=Object.values(m.initials).filter(v=>v!==null).length;
+        const hasSensitiveHistory=activeCount>0||!!m.snapshot;
+        return <>
+          <p>Está prestes a eliminar definitivamente o mês <strong>{monthLabel(m.period)}</strong> ({m.period}).</p>
+          <div className={hasSensitiveHistory?'warning':'preview'} data-testid="delete-month-summary">
+            <p><strong>O que será removido deste mês:</strong></p>
+            <ul>
+              <li>{m.lines.length} {m.lines.length===1?'linha no plano':'linhas no plano'}</li>
+              <li>{activeCount} {activeCount===1?'movimento financeiro ativo':'movimentos financeiros ativos'}</li>
+              <li>{initialCount} {initialCount===1?'saldo inicial registado':'saldos iniciais registados'}</li>
+              <li>{m.snapshot?`Plano inicial guardado em ${dateLabel(m.snapshot.date)}`:'Sem plano inicial guardado'}</li>
+            </ul>
+            <p>O Modelo Base, os pagamentos recorrentes, as contas, as poupanças e os outros meses não são afetados. Pode voltar a criar este mês mais tarde.</p>
+          </div>
+          {hasSensitiveHistory
+            ?<label>Para confirmar, escreva exatamente <strong>{m.period}</strong>
+              <input data-initial-focus name="confirmPeriod" autoComplete="off" value={value('confirmPeriod')} onChange={e=>set('confirmPeriod',e.target.value)} placeholder={m.period} required/>
+            </label>
+            :<label className="checkbox"><input type="checkbox" checked={value('confirmDelete')==='true'} onChange={e=>set('confirmDelete',e.target.checked?'true':'false')}/>Compreendo que {monthLabel(m.period)} será eliminado definitivamente</label>}
+        </>;
+      })()}
+      {modal.kind==='deleteRecurring'&&(()=>{
+        const target=s.recurring.find(r=>r.id===modal.id);
+        return target&&<>
+          <p>Eliminar definitivamente o pagamento recorrente <strong>{target.name}</strong> ({target.frequency==='monthly'?'Mensal':'Anual'} · {money(target.amount)})?</p>
+          <p className="preview">Deixará de entrar automaticamente nos próximos meses. As linhas e movimentos já registados nos meses existentes mantêm-se preservados.</p>
+        </>;
+      })()}
       {['initial','reconcile'].includes(modal.kind)&&<>
         <p className="scope-label"><strong>{sourceName(modal.source!)}</strong></p>
         {amountField(savingsInitial?'Total que vê hoje no banco (€)':modal.kind==='initial'?'Saldo inicial deste mês (€)':'Saldo observado no banco (€)',!(savingsInitial&&modal.kind==='initial'))}
@@ -1263,7 +1343,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
       </>}
       {modal.kind==='recurring'&&<>{nameField}<div className="form-two">{dateField}<label>Periodicidade<select className="select" value={value('frequency')} onChange={e=>set('frequency',e.target.value)}><option value="monthly">Mensal</option><option value="annual">Anual</option></select></label></div>
         {amountField('Montante previsto (€) · opcional',false)}{accountField}{reserveSelect}
-        <label className="checkbox"><input type="checkbox" checked={value('active')==='true'} onChange={e=>set('active',e.target.checked?'true':'false')}/>Gerar lembretes nos novos meses</label>
+        <label className="checkbox"><input type="checkbox" checked={value('active')==='true'} onChange={e=>set('active',e.target.checked?'true':'false')}/>Ativo · entrar automaticamente no plano do mês devido</label>
         <div className="advance-reminder-fields">
           <label>Lembrete no painel (opcional)<input value={value('reminderText')} onChange={e=>set('reminderText',e.target.value)} placeholder="Ex.: Renegociar seguro auto" maxLength={200}/></label>
           {value('reminderText').trim()&&<label>Dias de antecedência<input type="number" min={0} max={365} step={1} value={value('reminderDays')} onChange={e=>set('reminderDays',e.target.value)} required aria-invalid={invalidField('REMINDER')} aria-describedby={invalidField('REMINDER')?'form-error':undefined}/>{fieldError('REMINDER')}</label>}
@@ -1320,7 +1400,7 @@ export function FinanceWorkspace({store,space,memory,readOnly,shared,sharing,spa
       {error&&!fieldCode&&<div id="form-error" role="alert" className="form-error"><p>{error}</p>
 
       </div>}
-    </fieldset></div><div className="dialog-footer">{modal.kind==='deleteReserve'&&!canDeleteReserve(s,modal.id!)?<button type="button" className="button" disabled={busy} onClick={close}>Fechar</button>:<><button type="button" className="button" disabled={busy} onClick={close}>{modal.optionalGoal?'Agora não':'Cancelar'}</button><button className={`button ${modal.kind==='deleteAccount'||modal.kind==='deleteReserve'?'danger':'primary'}`} type="submit" disabled={writeBlocked||conflict||store.outdated||(modal.kind==='link'&&!linkTarget)}>{modal.kind==='deleteAccount'||modal.kind==='deleteReserve'?'Eliminar definitivamente':modal.kind==='month'?'Abrir mês':missingBalances.length?'Confirmar saldos e registo':modal.kind==='payment'?'Confirmar registo':'Confirmar'}</button></>}</div></form>}</Dialog>}
+    </fieldset></div><div className="dialog-footer">{modal.kind==='deleteReserve'&&!canDeleteReserve(s,modal.id!)?<button type="button" className="button" disabled={busy} onClick={close}>Fechar</button>:<><button type="button" className="button" disabled={busy} onClick={close}>{modal.optionalGoal?'Agora não':'Cancelar'}</button><button className={`button ${modal.kind==='deleteAccount'||modal.kind==='deleteReserve'||modal.kind==='deleteRecurring'||modal.kind==='deleteMonth'?'danger':'primary'}`} type="submit" disabled={writeBlocked||conflict||store.outdated||(modal.kind==='link'&&!linkTarget)||(modal.kind==='deleteMonth'&&((activeEvents(m).length>0||!!m.snapshot)?value('confirmPeriod').trim()!==m.period:value('confirmDelete')!=='true'))}>{modal.kind==='deleteMonth'?'Apagar mês definitivamente':modal.kind==='deleteAccount'||modal.kind==='deleteReserve'||modal.kind==='deleteRecurring'?'Eliminar definitivamente':modal.kind==='month'?'Abrir mês':missingBalances.length?'Confirmar saldos e registo':modal.kind==='payment'?'Confirmar registo':'Confirmar'}</button></>}</div></form>}</Dialog>}
   </div>;
 
   function history(source?:string,lineId?:string,accountHistory=false) {

@@ -177,7 +177,7 @@ export function persist(db: DatabaseSync, ctx: SpaceContext, s: State) {
 export function retire(
   db: DatabaseSync,
   ctx: SpaceContext,
-  table: 'base_lines' | 'accounts' | 'reserves' | 'origins' | 'initials',
+  table: 'base_lines' | 'accounts' | 'reserves' | 'origins' | 'initials' | 'recurring',
   field: 'id' | 'source',
   id: string,
 ) {
@@ -186,6 +186,30 @@ export function retire(
   db.prepare(
     `UPDATE ${table} SET IsDeleted=1, ModifiedAt=?, DeletedAt=? WHERE space_id=? AND ${field}=? AND IsDeleted=0`,
   ).run(now, now, ctx.spaceId, id);
+}
+
+export function purgeMonth(db: DatabaseSync, ctx: SpaceContext, period: string) {
+  requireWrite(ctx);
+  if (!db.isTransaction) throw new Error('Transação necessária para eliminar um mês.');
+  db.prepare("INSERT INTO privacy_gate(space_id, purpose) VALUES(?, 'purge')").run(ctx.spaceId);
+  try {
+    for (const table of [
+      'excel_imports',
+      'occurrences',
+      'observations',
+      'allocations',
+      'effects',
+      'events',
+      'snapshots',
+      'initials',
+      'lines',
+      'months',
+    ]) {
+      db.prepare(`DELETE FROM ${table} WHERE space_id=? AND period=?`).run(ctx.spaceId, period);
+    }
+  } finally {
+    db.prepare('DELETE FROM privacy_gate WHERE space_id=?').run(ctx.spaceId);
+  }
 }
 
 export function load(

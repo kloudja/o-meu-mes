@@ -134,8 +134,8 @@ for (const width of [1366, 360, 390]) {
     await page.screenshot({ path: test.info().outputPath(`fase-6/saldos-em-falta-${width}.png`) });
     await page.keyboard.press('Escape');
     await goToScreen(page, 'Pagamentos recorrentes');
-    await page.getByTestId('occ-google').getByRole('button', { name: 'Adicionar ao plano' }).click();
-    await expect(page.getByTestId('occ-google')).toContainText('Adicionado ao plano');
+    await expect(page.getByTestId('occ-google')).toContainText('No plano do mês');
+    await expect(page.getByTestId('occ-google').getByRole('button', { name: 'Ver no plano' })).toBeVisible();
     await noOverflow(page);
     await page.screenshot({ path: test.info().outputPath(`fase-6/lembrete-${width}.png`) });
   });

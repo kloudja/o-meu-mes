@@ -8,14 +8,14 @@ export type FinancialAction = Execution | SavingEntry
  | {type:'reconcile';source:string;amount:number;date:string;note:string}
  | {type:'transfer';source:string;destination:string;amount:number;date:string;initials?:Record<string,number>};
 export type Action = FinancialAction
- | {type:'month';period:string} | {type:'snapshot';date:string}
+ | {type:'month';period:string} | {type:'deleteMonth';period:string} | {type:'syncMonthPlan'} | {type:'snapshot';date:string}
  | {type:'recordSuggestedTransfers';date:string;period:string;routes:TransferRoute[]}
  | {type:'line';line:Line;target?:'base';reserveFundingAccountId?:string;execution?:Pick<Execution,'amount'|'date'|'source'|'initials'|'description'|'reserveAfter'|'shortfall'>} | {type:'removeLine';id:string;target?:'base'}
  | {type:'associateSaving';lineId:string;eventId:string;amount:number}
  | {type:'initial';source:string;amount:number} | {type:'void';id:string}
  | {type:'correct';id:string;replacement:FinancialAction}
  | {type:'occurrence';id:string;mode:'add'|'link'|'dismiss';lineId?:string}
- | {type:'recurring';definition:Recurring} | {type:'account';account:State['accounts'][number]} | {type:'category';category:State['categories'][number]}
+ | {type:'recurring';definition:Recurring} | {type:'deleteRecurring';id:string} | {type:'account';account:State['accounts'][number]} | {type:'category';category:State['categories'][number]}
  | {type:'deleteAccount';id:string}
  | {type:'reserve';reserve:State['reserves'][number];initials?:Record<string,number>}
  | {type:'deleteReserve';id:string};

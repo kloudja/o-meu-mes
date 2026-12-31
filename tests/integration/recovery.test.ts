@@ -125,10 +125,10 @@ it.skipIf(process.platform !== 'win32')('recusa uma porta ocupada e usa o mesmo 
     await send('usar-reserva', { type: 'execute', lineId: reservedExpense.id, source: R, amount: 1500, complete: false, date });
     const reminder = { id: 'revisao', name: 'Revisão fictícia', date, frequency: 'monthly' as const,
       active: true, accountId: 'act-r', amount: null };
-    await send('agenda-revisao', { type: 'recurring', definition: reminder });
-    await send('agenda-dispensar', { type: 'recurring', definition: { ...reminder, id: 'dispensa', name: 'Dispensa fictícia', amount: 1234 } });
     await send('segundo-mes', { type: 'month', period: nextPeriod });
-    await send('ligar', { type: 'occurrence', id: `revisao:${nextPeriod}`, mode: 'add' }, nextPeriod);
+    await send('agenda-revisao', { type: 'recurring', definition: reminder }, nextPeriod);
+    await send('agenda-dispensar', { type: 'recurring', definition: { ...reminder, id: 'dispensa', name: 'Dispensa fictícia', amount: 1234 } }, nextPeriod);
+    await send('reabrir-dispensa', { type: 'removeLine', id: `occ:dispensa:${nextPeriod}` }, nextPeriod);
     await send('dispensar', { type: 'occurrence', id: `dispensa:${nextPeriod}`, mode: 'dismiss' }, nextPeriod);
     const before = repository.read(period);
     expect(Object.keys(before.state.months)).toEqual([period, nextPeriod]);

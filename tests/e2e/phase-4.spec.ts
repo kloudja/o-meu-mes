@@ -104,7 +104,7 @@ for(const width of [1366,360,390])test.describe(`percursos renderizados a ${widt
     await confirm(page).click();
     await expect(car).toContainText('Associado a Seguro do Carro');
     await page.getByTestId('occ-google').getByRole('button',{name:'Adicionar ao plano'}).click();
-    await expect(page.getByTestId('occ-google')).toContainText('Adicionado ao plano');
+    await expect(page.getByTestId('occ-google')).toContainText('No plano do mês');
     await page.getByTestId('occ-prime').getByRole('button',{name:'Dispensar neste mês'}).click();
     await expect(page.getByTestId('occ-prime')).toContainText('Dispensado neste mês');
     await car.getByRole('button',{name:'Ver no plano'}).click();
@@ -210,8 +210,17 @@ test('grava agenda, data e plano inicial, reabre e preserva os saldos',async({pa
   await expect(annual).toContainText('28/02/2031');
   await expect(annual).toContainText('Por indicar');
   await expect(annual).toContainText('Conta por indicar');
-  await annual.getByRole('button',{name:'Adicionar ao plano'}).click();
-  await expect(annual).toContainText('Adicionado ao plano');
+  await expect(annual).toContainText('No plano do mês');
+  // Remover do plano os outros dois recorrentes para exercitar associação e dispensa em ocorrências reabertas
+  await goToScreen(page, 'Plano e movimentos');
+  for(const name of ['Serviço mensal fictício','Lembrete a dispensar']){
+    await page.locator('.movement').filter({hasText:name}).getByRole('button',{name:`Detalhe de ${name}`}).click();
+    await dialog(page).getByRole('button',{name:'Editar plano atual'}).click();
+    await dialog(page).getByRole('button',{name:'Remover do plano atual'}).click();
+    await dialog(page).getByRole('button',{name:'Confirmar remoção'}).click();
+    await expect(dialog(page)).toHaveCount(0);
+  }
+  await goToScreen(page, 'Pagamentos recorrentes');
   await occurrence('Serviço mensal fictício').getByRole('button',{name:'Associar a movimento existente'}).click();
   await dialog(page).getByLabel('Movimento existente').selectOption(base.id);
   await confirm(page).click();
@@ -261,7 +270,7 @@ test('grava agenda, data e plano inicial, reabre e preserva os saldos',async({pa
   await goToScreen(page, 'Contas');
   await expect(account.locator('.balance-value')).toContainText('300,00');
   await goToScreen(page, 'Pagamentos recorrentes');
-  await expect(annual).toContainText('Adicionado ao plano');
+  await expect(annual).toContainText('No plano do mês');
   await expect(annual).toContainText('28/02/2031');
   expect((await read(finance,period)).state.months[period]).toEqual(original);
 
@@ -271,7 +280,7 @@ test('grava agenda, data e plano inicial, reabre e preserva os saldos',async({pa
   await dialog(page).getByLabel('Poupança usada para pagar (opcional)', { exact: true }).fill('Reserva de teste');
   await dialog(page).getByRole('option', { name: /Reserva de teste/ }).click();
   await expect(dialog(page).getByLabel('Conta (opcional)',{exact:true})).toHaveValue('Moey! A');
-  await dialog(page).getByLabel('Gerar lembretes nos novos meses').uncheck();
+  await dialog(page).getByLabel('Ativo · entrar automaticamente no plano do mês devido').uncheck();
   await confirm(page).click();
   await expect(definition).toContainText('Inativo');
   await expect(definition).toContainText('Reserva de teste');

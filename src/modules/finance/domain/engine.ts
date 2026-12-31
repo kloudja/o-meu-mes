@@ -3,7 +3,7 @@ import { amount, sum, fail, validDate, validPeriod, validId, validName } from '.
 import { accountFunding, transferRoutes } from './funding';
 import { money } from './money';
 import { activeEvents, autoSavingLineId, realized, completed, pending, effects, balance, plannedSource, planTotal, canDeleteAccount, canDeleteReserve, occurrenceLineId, linkableExpenses, reserveExpenseFinancing, savingGoals, freeSaving, defaultReserveInitial, sourceTotals, summary, totalUnallocated, accumulatedTotal, unassignedExpenseTotal } from './projections';
-import { newMonth } from './months';
+import { applyMissingDefinitions, dueDate, newMonth, recurringEntryForPeriod } from './months';
 import { type FinancialAction, type SavingEntry, type Action, canonical } from './actions';
 export { DomainError } from './validation';
 export * from './projections';
@@ -128,7 +128,7 @@ function syncAutoSavings(
 }
 export function transact(state:State,action:Action,requestId:string):State {
   validId(requestId);
-  const scope=action.type==='month'?'open':state.selected;
+  const scope=action.type==='month'||action.type==='deleteMonth'?'open':state.selected;
   const key=JSON.stringify([scope,requestId]),fingerprint=canonical(action);
   if(Object.hasOwn(state.requests,key)){
     if(state.requests[key]!==fingerprint)fail('IDEMPOTENCY','Esta chave de confirmação já foi usada com conteúdo diferente. Inicie um novo registo.');
@@ -136,7 +136,7 @@ export function transact(state:State,action:Action,requestId:string):State {
   }
   const s=structuredClone(state), command=structuredClone(action);
   const m=s.months[s.selected];
-  if(!m && command.type!=='month')fail('MONTH','Mês selecionado inexistente.');
+  if(!m && command.type!=='month' && command.type!=='deleteMonth')fail('MONTH','Mês selecionado inexistente.');
   const sourceInfo=(source:string,destination=false)=>{
     const account=s.accounts.find(a=>aid(a.id)===source),reserve=s.reserves.find(r=>rid(r.id)===source);
     if(!account&&!reserve)fail(destination?'DESTINATION':'SOURCE',destination?'Escolha um destino válido.':'Escolha uma origem válida.');
@@ -345,7 +345,26 @@ export function transact(state:State,action:Action,requestId:string):State {
       deltas:{[bank]:-entry.amount,[destination]:entry.amount},saving:{reserveId:reserve.id,extra:entry.amount-portion,transferId}});
   };
   switch(command.type){
-    case 'month': validPeriod(command.period);s.months[command.period]??=newMonth(s,command.period);s.selected=command.period;break;
+    case 'month':
+      validPeriod(command.period);
+      if(!s.months[command.period]){
+        s.months[command.period]=newMonth(s,command.period);
+        syncAutoSavings(s,s.months[command.period]);
+      }
+      s.selected=command.period;
+      break;
+    case 'deleteMonth':{
+      validPeriod(command.period);
+      if(!s.months[command.period])fail('MONTH','Mês inexistente.');
+      delete s.months[command.period];
+      s.selected=Object.keys(s.months).sort().at(-1)??'';
+      break;
+    }
+    case 'syncMonthPlan':{
+      applyMissingDefinitions(s,m);
+      syncAutoSavings(s,m);
+      break;
+    }
     case 'snapshot':{
       validDate(command.date);
       if(m.snapshot)fail('SNAPSHOT','O plano inicial já foi guardado e não pode ser substituído.');
@@ -379,6 +398,13 @@ export function transact(state:State,action:Action,requestId:string):State {
           fail('COMMAND','A execução imediata deve pertencer a uma nova despesa ou recebimento e usar a origem indicada.');
         if(command.execution.amount===0)fail('AMOUNT','Indique um montante superior a zero.');
         financial({...command.execution,type:'execute',lineId:l.id,complete:!l.variable,description:l.kind==='expense'?command.execution.description:undefined});
+      }
+      if(command.target==='base'&&!old&&m){
+        const existsInMonth=m.lines.some(l=>l.id===command.line.id)||m.removedLines?.some(l=>l.id===command.line.id);
+        if(!existsInMonth){
+          m.lines.push(structuredClone(command.line));
+          syncAutoSavings(s,m);
+        }
       }
       if(command.target!=='base'){
         syncAutoSavings(
@@ -487,7 +513,7 @@ export function transact(state:State,action:Action,requestId:string):State {
         if(m.lines.some(l=>l.id===id))fail('OCCURRENCE','Já existe uma linha criada para este lembrete.');
         // A removed generated line is restored with its identity, never duplicated.
         const removed=m.removedLines?.find(l=>l.id===id);
-        m.lines.push(removed?structuredClone(removed):{id,name:o.name,kind:'expense',plan:o.amount,accountId:o.accountId,categoryId:'',reserveId:o.reserveId});
+        m.lines.push(removed?structuredClone(removed):{id,name:o.name,kind:'expense',plan:o.amount,accountId:o.accountId,categoryId:'',reserveId:o.reserveId,dueDate:o.date});
         m.removedLines=m.removedLines?.filter(l=>l.id!==id);o.lineId=id;
         syncAutoSavings(s,m);
       }else fail('COMMAND','Ação de lembrete inválida.');o.state='linked';break;
@@ -502,7 +528,27 @@ export function transact(state:State,action:Action,requestId:string):State {
       if(!r.accountId&&r.reserveId)r.accountId=s.reserves.find(reserve=>reserve.id===r.reserveId)?.accountId??'';
       const old=s.recurring.find(x=>x.id===r.id);
       validateLine({id:r.id,name:r.name,kind:'expense',plan:r.amount,accountId:r.accountId,categoryId:'',reserveId:r.reserveId},old?{...old,kind:'expense',plan:old.amount,categoryId:''}:undefined);
-      const i=s.recurring.findIndex(x=>x.id===r.id);if(i<0)s.recurring.push(r);else s.recurring[i]=r;break;
+      const i=s.recurring.findIndex(x=>x.id===r.id);if(i<0)s.recurring.push(r);else s.recurring[i]=r;
+      if(m&&r.active&&(!old||!old.active||!dueDate(old,m.period))){
+        const entry=recurringEntryForPeriod(r,m.period);
+        if(entry&&!m.occurrences.some(o=>o.id===entry.occurrence.id)&&!m.lines.some(l=>l.id===entry.line.id)&&!m.removedLines?.some(l=>l.id===entry.line.id)){
+          m.lines.push(entry.line);
+          m.occurrences.push(entry.occurrence);
+          syncAutoSavings(s,m);
+        }
+      }
+      break;
+    }
+    case 'deleteRecurring':{
+      validId(command.id);
+      if(!s.recurring.some(r=>r.id===command.id))fail('RECURRING','O pagamento recorrente já não existe.');
+      s.recurring=s.recurring.filter(r=>r.id!==command.id);
+      if(m){
+        for(const o of m.occurrences){
+          if(o.definitionId===command.id&&o.state==='open')o.state='dismissed';
+        }
+      }
+      break;
     }
     case 'reserve':{
       const r={...command.reserve,name:command.reserve.name.trim()};validId(r.id);validName(r.name);
@@ -656,6 +702,6 @@ export function transact(state:State,action:Action,requestId:string):State {
     }
     default:fail('COMMAND','Comando desconhecido.');
   }
-  validateResult(s,s.months[s.selected]);
+  if(s.selected&&s.months[s.selected])validateResult(s,s.months[s.selected]);
   s.requests[key]=fingerprint;return s;
 }

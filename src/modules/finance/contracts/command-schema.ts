@@ -71,6 +71,8 @@ const actionSchema = z.discriminatedUnion('type', [
     routes: z.array(route).min(1),
   }),
   z.strictObject({ type: z.literal('month'), period: text }),
+  z.strictObject({ type: z.literal('deleteMonth'), period: text }),
+  z.strictObject({ type: z.literal('syncMonthPlan') }),
   z.strictObject({ type: z.literal('snapshot'), date: text }),
   z.strictObject({ type: z.literal('initial'), source: text, amount: cents }),
   z.strictObject({
@@ -121,6 +123,7 @@ const actionSchema = z.discriminatedUnion('type', [
       reminderDays: cents.exactOptional(),
     }),
   }),
+  z.strictObject({ type: z.literal('deleteRecurring'), id: text }),
 ]);
 
 const envelope = z.strictObject({

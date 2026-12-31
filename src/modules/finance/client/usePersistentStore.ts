@@ -108,6 +108,23 @@ export function usePersistentStore(owner: string, space: string, initialPeriod?:
       setError('');
       return result;
     } catch (e) {
+      if (valid(stamp) && period && e instanceof DomainError && e.code === 'MONTH') {
+        selection.current = undefined;
+        try {
+          const fallback = await call<Confirmed>('/api/state' + query);
+          if (!valid(stamp)) return false;
+          accept(fallback);
+          setOutdated(false);
+          setError('');
+          return fallback;
+        } catch (fallbackError) {
+          if (valid(stamp)) {
+            setError((fallbackError as Error).message);
+            setOutdated(current.current !== null);
+          }
+          return false;
+        }
+      }
       if (valid(stamp)) {
         setError((e as Error).message);
         setOutdated(current.current !== null);
@@ -197,7 +214,10 @@ export function usePersistentStore(owner: string, space: string, initialPeriod?:
     if (outdated) throw new DomainError('STALE_READ', 'Atualize os dados antes de confirmar.');
     const stamp = ++generation.current;
     inboxVersion.current++;
-    const period = action.type === 'month' ? action.period : current.current.state.selected;
+    const period =
+      action.type === 'month' || action.type === 'deleteMonth'
+        ? action.period
+        : current.current.state.selected;
     const command: Command = {
       period,
       requestId,

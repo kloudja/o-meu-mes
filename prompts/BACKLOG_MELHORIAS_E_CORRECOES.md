@@ -1,6 +1,6 @@
 # O meu mês — Backlog consolidado de melhorias, correções e prompts de execução
 
-**Última atualização:** 18/12/2026 — **Baseline atual:** `origin/master` com as frentes **`G1`–`G5` concluídas** e publicadas em produção (`https://omeumes.pt`), **`LAN-REVERT` concluída** e **`MSI-01` concluída e integrada** sobre `5be989e`.  
+**Última atualização de 31/12/2026** — `origin/master` com as frentes **`G1`–`G5` concluídas** e publicadas em produção (`https://omeumes.pt`), **`LAN-REVERT` concluída**, **`MSI-01` concluída e integrada** sobre `5be989e`, e **`MBR-01` concluída** (Modelo Base no mês aberto, `syncMonthPlan`, `deleteMonth`, recorrentes automáticos no plano e `deleteRecurring`).
 **Regra de sincronização entre PCs (`AGENTS.md`):** este ficheiro é a fonte única de verdade partilhada via Git entre computadores. Antes de começar qualquer tarefa, confirmar `git status --short`, fazer `git fetch origin` e alinhar com `origin/master`; ao concluir uma frente, tarefa ou operação de VPS/host, atualizar os estados aqui e registar o commit/data antes de sincronizar.
 
 Este documento consolida:
@@ -53,6 +53,7 @@ Este documento consolida:
 | **G5** | `T10` + `T11` + `T12` | Cabeçalho/sidebar unificados, menu 8 itens, `Definições`, scroll/CTA móvel em `<dialog>`, WCAG 2.1 AA, limpeza CSS e remoção do Tailwind não usado | ✅ **Concluída** (`93c980b`, 04/12/2026) | Em `origin/master` e produção |
 | **LAN-REVERT** | Reversão de rede no portátil Windows | Reverter integralmente as alterações de acesso doméstico LAN Windows (firewall, tarefa agendada, IP estático/certificados/restrições de rede) para restaurar acesso normal a qualquer rede e encerrar em `docs/PLANO.md` | ✅ **Concluída** (17/12/2026) | Ligação normal a outras redes confirmada; `Iniciar.cmd` preservado |
 | **MSI-01** | Trabalho local de 17/12/2026 (13 ficheiros) | Transferências diretas de poupança para outro banco (via conta principal / `transferLink`, com correção/anulação ligadas e compatibilidade `OMM-002`) + sugestão de reposição de poupança quando despesa de poupança é paga por outro banco | ✅ **Concluída** (18/12/2026, sobre `5be989e`) | Em `origin/master`; validada com toda a bateria de testes |
+| **MBR-01** | Correção Modelo Base, Eliminação de Meses e Pagamentos Recorrentes | Aplicação automática de novas definições do Modelo Base e Recorrentes ao mês aberto + `syncMonthPlan` («Carregar definições em falta») + entrada automática de recorrentes ativos no plano mensal + `deleteRecurring` + `deleteMonth` (qualquer mês com confirmação reforçada em 2 passos, mantendo esquema `v9`) | ✅ **Concluída** (31/12/2026, sobre `1feec26`) | Em `origin/master`; validada com testes unitários, integração e E2E |
 | **VPS-OPS** | Operações root-owned + validações VPS (`docs/DEPLOYMENT.md`) | Caddy (G2), scripts `omeumes-deploy`/`omeumes-backup` (G3) e backup cifrado `age` fora da VPS concluídos e validados em 17/12/2026 (cifragem `age` também ativa em `predeploy-*`); falta ensaio de restauro integral na VPS, validações pós-deploy pendentes e opcional `OMEUMES_RIGHTS_CONTACT` | ⏳ **Em curso** (SSH na VPS) | Executar ensaio de restauro antes de dados reais na VPS |
 | **G6** | `T13` + `T14` + `T15` + `T16` | Polimento diário de UX (`Mês`, `Plano`, `Poupanças`, `Histórico`, Perfil/convites), copy PT-PT uniforme e fuso `Europe/Lisbon` | ⏳ **Pendente** | Executar após sincronizar `MSI-01` (mexe em `FinanceWorkspace.tsx`) |
 | **INV-07 / INV-08** | Pontos 7 e 8 (`8.1`–`8.4`) do backlog de convites | **INV-07:** passo opcional de convite após criar 1.º mês (com «Saltar este passo»); **INV-08 (`8.1`–`8.4`):** área visual para mensagem de convite, botão `Email` com `mailto:` pré-preenchido, percurso/ligação de aceitação separada da privacidade e envio de convite por email na app | ⏳ **Pendente** | Especificação consolidada na Secção `5.2` |
@@ -353,6 +354,11 @@ Verificação obrigatória:
    - **`INV-07`:** oferecer um passo opcional de convite depois de criar o primeiro mês (com «Saltar este passo»).
    - **`INV-08` (`8.1`–`8.4`):** melhorar o fluxo de convite — área visual própria para a mensagem (`8.1`), botão `Email` com `mailto:` pré-preenchido (`8.2`), percurso e ligação de aceitação separada da privacidade (`8.3`) e botão «Enviar convite por email» diretamente pela aplicação (`8.4`).
    - Especificação técnica detalhada, dependências e critérios de verificação consolidados na **Secção 5.2** abaixo.
+
+5. **Importação de documentos financeiros — fase 1 (plano aprovado em 22/12/2026, implementação por iniciar)**
+   - Plano e 16 instruções individuais de execução (`M01`–`M16`) aprovados com base em `1feec26`. A documentação detalhada permanece privada. Ainda não existe commit desta frente.
+   - A fase 1 abrange a seleção de PDF com texto e CSV compatíveis, análise em segundo plano, notificações, revisão editável e regras por empresa ou contrato. A introdução manual mantém-se disponível.
+   - Aguarda indicação explícita para iniciar `M01`. A primeira validação completa termina em `M05` com uma fatura sintética, atualização do plano mensal e confirmação de que não houve débito sem pagamento. A receção por email fica para a fase 2.
 
 ---
 

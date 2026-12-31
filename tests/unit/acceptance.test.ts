@@ -296,9 +296,9 @@ describe('Invariantes e lembretes existentes',()=>{
     const r=examples().recurring[0],before=structuredClone(r);
     expect(dueDate({...r,date:'2026-01-31'},'2026-04')).toBe('2026-04-30');expect(dueDate({...r,date:'2024-02-29',frequency:'annual'},'2100-02')).toBe('2100-02-28');expect(dueDate({...r,date:'2024-02-29',frequency:'annual'},'2000-02')).toBe('2000-02-29');expect(dueDate({...r,date:'2026-01-30'},'2028-02')).toBe('2028-02-29');expect(r).toEqual(before);
   });
-  it('lembrete sem conta/valor não inventa categoria, adicionar não paga; associação usa IDs',()=>{
+  it('recorrente sem conta/valor entra no plano sem inventar categoria nem pagar; associação usa IDs',()=>{
     let s=examples();s=act(s,{type:'recurring',definition:{id:'unknown',name:'Serviços Essenciais',amount:null,accountId:'',active:true,frequency:'monthly',date:'2026-11-30'}});s=act(s,{type:'month',period:'2026-12'});const before=structuredClone(month(s).initials);
-    s=act(s,{type:'occurrence',id:'unknown:2026-12',mode:'add'});const l=month(s).lines.find(l=>l.id==='occ:unknown:2026-12')!;expect(l.categoryId).toBe('');expect(l.plan).toBeNull();expect(realized(month(s),l.id)).toBe(0);expect(month(s).initials).toEqual(before);expect(summary(s,month(s)).incomplete).toBe(true);
+    const l=month(s).lines.find(l=>l.id==='occ:unknown:2026-12')!;expect(l.categoryId).toBe('');expect(l.plan).toBeNull();expect(realized(month(s),l.id)).toBe(0);expect(month(s).initials).toEqual(before);expect(summary(s,month(s)).incomplete).toBe(true);
     s=act(s,{type:'removeLine',id:l.id});expect(month(s).occurrences.find(o=>o.definitionId==='unknown')!.state).toBe('open');s=act(s,{type:'occurrence',id:'unknown:2026-12',mode:'link',lineId:'services'});expect(month(s).lines.filter(l=>l.name==='Serviços Essenciais')).toHaveLength(1);
     s=act(s,{type:'month',period:'2026-12'});expect(month(s).occurrences.filter(o=>o.definitionId==='unknown')).toHaveLength(1);
   });

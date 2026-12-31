@@ -2,7 +2,7 @@ import { monthSummary } from '../domain/month-summary';
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { type Kind, type Month, type State, type Reserve } from '../domain/model';
 import { accountFunding, reserveFunding } from '../domain/funding';
-import { dateLabel, calendarDate, money } from '../domain/money';
+import { dateLabel, calendarDate, money, monthLabel } from '../domain/money';
 import { advanceReminders } from '../domain/reminders';
 import type { Screen } from '../i18n/pt-PT';
 import { Icon } from '../../../shared/ui/Icon';
@@ -23,6 +23,10 @@ interface Props {
   navigate: (next: Screen, target?: string, block?: ScrollLogicalPosition) => void;
   showPendingPlan: (kind: Kind) => void;
   onSnapshot: () => void;
+  missingCount: number;
+  onSyncPlan: () => void;
+  readOnly: boolean;
+  onDeleteMonth: () => void;
 }
 export function MonthOverview({
   state: s,
@@ -36,6 +40,10 @@ export function MonthOverview({
   navigate,
   showPendingPlan,
   onSnapshot,
+  missingCount,
+  onSyncPlan,
+  readOnly,
+  onDeleteMonth,
 }: Props) {
   const hasInvestment = m.lines.some((line) => line.kind === 'investment');
   const funding = accountFunding(s, m);
@@ -339,6 +347,25 @@ export function MonthOverview({
           </section>
         )}
       </div>
+      {missingCount > 0 && !readOnly && (
+        <div className="callout sync-callout" role="status">
+          <p>
+            {missingCount === 1 ? 'Existe' : 'Existem'} <strong>{missingCount}</strong>{' '}
+            {missingCount === 1
+              ? 'definição do Modelo Base ou pagamento recorrente ainda ausente'
+              : 'definições do Modelo Base ou pagamentos recorrentes ainda ausentes'}{' '}
+            em {monthLabel(m.period)}.
+          </p>
+          <button
+            type="button"
+            className="button small primary-soft"
+            disabled={disabled}
+            onClick={onSyncPlan}
+          >
+            Carregar definições em falta
+          </button>
+        </div>
+      )}
       <div className="plan-bar" id="initial-plan">
         <div>
           <span>
@@ -359,6 +386,28 @@ export function MonthOverview({
           {m.snapshot ? 'Referência preservada' : 'Guardar plano inicial'}
         </button>
       </div>
+      {!readOnly && (
+        <div className="plan-bar month-danger-bar">
+          <div>
+            <span>
+              <strong>Gerir este mês</strong>
+              <small>
+                Pode apagar {monthLabel(m.period)} e voltar a criá-lo mais tarde sem afetar o Modelo Base nem
+                os outros meses.
+              </small>
+            </span>
+          </div>
+          <button
+            type="button"
+            id="delete-month-button"
+            className="text-button danger"
+            disabled={disabled}
+            onClick={onDeleteMonth}
+          >
+            Apagar {monthLabel(m.period)}
+          </button>
+        </div>
+      )}
     </>
   );
 }

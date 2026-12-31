@@ -152,7 +152,13 @@ export const test = base.extend<{
       for (const [source, amount] of Object.entries(s.months[s.selected].initials)) {
         if (amount !== null) initials.push({ type: 'initial', source, amount });
       }
-      await finance.setup(initials, s.selected);
+      await finance.setup(
+        [
+          ...s.recurring.map((r) => ({ type: 'removeLine', id: `occ:${r.id}:${s.selected}` }) as const),
+          ...initials,
+        ],
+        s.selected,
+      );
       await page.goto('/');
       await page.locator('.app-shell[data-ready="true"]').waitFor();
       await expect(page.getByLabel('Mês selecionado')).toHaveValue(s.selected);

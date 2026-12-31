@@ -304,8 +304,7 @@ authTest('T06 reader acede a AccountFunding e Ver no plano; confirmações em 2 
     ],
     period,
   );
-  // Abrir 2026-11 e adicionar ocorrência no plano para ter "Ver no plano"
-  await finance.setup([{ type: 'occurrence', id: 'rec-1:2026-12', mode: 'add' }], '2026-12');
+  // rec-1 entra automaticamente no plano de 2026-12 com "Ver no plano".
 
   // 1. Confirmação em 2 passos antes de Remover do plano atual / Modelo Base e Anular
   await page.goto(application.url);

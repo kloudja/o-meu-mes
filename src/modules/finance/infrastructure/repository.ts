@@ -7,7 +7,7 @@ import { transact } from '../domain/engine';
 import { pending } from '../domain/projections';
 import { DomainError, validDate } from '../domain/validation';
 import type { Command, Confirmed } from '../contracts/command';
-import { load, persist, retire } from './state-tables';
+import { load, persist, purgeMonth, retire } from './state-tables';
 import { receipt, updateRequest } from './requests';
 import { assertObservation, executionChanged, updateVersions } from './versions';
 import { assertDistinct } from './duplicates';
@@ -43,7 +43,8 @@ export function applyCommand(
   now = Date.now(),
 ): Confirmed {
   requireWrite(ctx);
-  const target = c.action.type === 'month' ? c.action.period : c.period;
+  const target = c.action.type === 'month' || c.action.type === 'deleteMonth' ? c.action.period : c.period;
+  const readAfter = () => (c.action.type === 'deleteMonth' ? readMonth(db, ctx) : readMonth(db, ctx, target));
   const existing = receipt(db, ctx, c.requestId);
   const sameKey = () =>
     new DomainError('IDEMPOTENCY', 'Esta referência já foi utilizada. Reveja a operação.');
@@ -57,7 +58,7 @@ export function applyCommand(
       existing.fingerprint === createHash('sha256').update(legacyCanonical(envelope)).digest('hex');
     if (!matches || ![1, 2].includes(version)) throw sameKey();
     return {
-      ...readMonth(db, ctx, target),
+      ...readAfter(),
       replay: true,
       resultId: existing.result_id === null ? undefined : String(existing.result_id),
     };
@@ -68,7 +69,7 @@ export function applyCommand(
     (SELECT 1 FROM legacy_assignment a WHERE a.space_id=legacy_receipts.space_id AND a.user_id=?)`)
     .all(ctx.spaceId, c.requestId, ctx.userId);
   if (historical.length) {
-    const scope = c.action.type === 'month' ? 'open' : c.period;
+    const scope = c.action.type === 'month' || c.action.type === 'deleteMonth' ? 'open' : c.period;
     const currentCanonical = canonical(c.action);
     const oldCanonical = legacyCanonical(c.action);
     if (
@@ -86,7 +87,7 @@ export function applyCommand(
         ctx.userId,
         c.requestId,
       );
-    return { ...readMonth(db, ctx, target), replay: true };
+    return { ...readAfter(), replay: true };
   }
   const existingReserveAccount =
     c.action.type === 'reserve'
@@ -109,7 +110,7 @@ export function applyCommand(
   let resultId: string | undefined;
   if (!alreadySaved) {
     assertObservation(db, ctx, state, action, target, c.revision, current, Number(meta.mu3_start));
-    if (c.action.type !== 'month' && !state.selected)
+    if (c.action.type !== 'month' && c.action.type !== 'deleteMonth' && !state.selected)
       throw new DomainError('MONTH', 'Abra primeiro o mês pretendido.');
     if (
       month &&
@@ -150,6 +151,12 @@ export function applyCommand(
       retire(db, ctx, 'origins', 'id', 'r:' + c.action.id);
       retire(db, ctx, 'reserves', 'id', c.action.id);
     }
+    if (c.action.type === 'deleteRecurring') {
+      retire(db, ctx, 'recurring', 'id', c.action.id);
+    }
+    if (c.action.type === 'deleteMonth') {
+      purgeMonth(db, ctx, c.action.period);
+    }
     persist(db, ctx, next);
     const periodsToUpdate = loadAll && Object.keys(next.months).length ? Object.keys(next.months) : [target];
     for (const p of periodsToUpdate) updateVersions(db, ctx, p, state, next, current + 1);
@@ -169,7 +176,7 @@ export function applyCommand(
     ctx.userId,
     c.requestId,
   );
-  return { ...readMonth(db, ctx, target), replay: alreadySaved, resultId };
+  return { ...readAfter(), replay: alreadySaved, resultId };
 }
 
 export function historyDetails(db: DatabaseSync, ctx: SpaceContext, period: string, ids: string[]) {

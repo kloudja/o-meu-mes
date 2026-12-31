@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { SpaceContext } from '../../spaces/access';
 import { canonical, type Action } from '../domain/actions';
 import { aid, rid, type State } from '../domain/model';
-import { activeEvents } from '../domain/projections';
+import { activeEvents, occurrenceLineId } from '../domain/projections';
 import { DomainError } from '../domain/validation';
 
 const key = (...parts: string[]) => canonical(parts);
@@ -29,6 +29,15 @@ export function dependencies(action: Action, period: string, state: State): stri
   switch (action.type) {
     case 'month':
       return [];
+    case 'deleteMonth':
+      return [...resources(state, period).keys()].filter((r) => r.startsWith(`[${JSON.stringify(period)},`));
+    case 'syncMonthPlan':
+      return [
+        key(period, 'plan'),
+        key('catalog'),
+        ...state.base.map((l) => key('base', l.id)),
+        ...state.recurring.map((r) => key('recurring', r.id)),
+      ];
     case 'snapshot':
       return [key(period, 'plan'), key('catalog')];
     case 'execute': {
@@ -84,6 +93,7 @@ export function dependencies(action: Action, period: string, state: State): stri
       return [...origin(action.source), sourceKey(period, action.source)];
     case 'line': {
       const priorLine = action.target === 'base' ? undefined : m?.lines.find((l) => l.id === action.line.id);
+      const isNewBase = action.target === 'base' && !state.base.some((l) => l.id === action.line.id);
       const touchedReserves = [action.line.reserveId, priorLine?.reserveId].filter(
         (id): id is string => !!id,
       );
@@ -94,7 +104,15 @@ export function dependencies(action: Action, period: string, state: State): stri
         ...secondOrigin(action.execution),
         ...initialSources(action.execution),
         ...(action.target === 'base'
-          ? [key('base', action.line.id)]
+          ? [
+              key('base', action.line.id),
+              ...(isNewBase
+                ? [
+                    lineKey(period, action.line.id),
+                    ...touchedReserves.flatMap((id) => [reserveKey(period, id), sourceKey(period, rid(id))]),
+                  ]
+                : []),
+            ]
           : [
               lineKey(period, action.line.id),
               executionKey(period, action.line.id),
@@ -158,8 +176,23 @@ export function dependencies(action: Action, period: string, state: State): stri
     }
     case 'deleteReserve':
       return catalog('reserve', action.id);
-    case 'recurring':
-      return [...catalog('recurring', action.definition.id), ...lineCatalog(action.definition)];
+    case 'recurring': {
+      const occId = `${action.definition.id}:${period}`;
+      return [
+        ...catalog('recurring', action.definition.id),
+        ...lineCatalog(action.definition),
+        key(period, 'occurrence', occId),
+        lineKey(period, occurrenceLineId(occId)),
+        ...(action.definition.reserveId
+          ? [
+              reserveKey(period, action.definition.reserveId),
+              sourceKey(period, rid(action.definition.reserveId)),
+            ]
+          : []),
+      ];
+    }
+    case 'deleteRecurring':
+      return [...catalog('recurring', action.id), key(period, 'occurrence', `${action.id}:${period}`)];
   }
 }
 

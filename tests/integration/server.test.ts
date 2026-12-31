@@ -58,7 +58,9 @@ it('dois processos concorrentes usam o mesmo bloqueio SQLite e não gastam saldo
     const same={period:P,requestId:'new-same-key',revision:repo.read(P).revision,action:pay(500)};const sameResponses=await Promise.all([post(one.child,same),post(two.child,same)]);expect(sameResponses.every(r=>r.status===200)).toBe(true);const sameResults=await Promise.all(sameResponses.map(r=>r.json()));expect(sameResults.map(r=>r.replay).sort()).toEqual([false,true]);expect(balance(repo.read(P).state.months[P],A)).toBe(1500);expect(repo.read(P).state.months[P].events).toHaveLength(2);
     const open={period:P,requestId:'new-month-one',revision:repo.read(P).revision,action:{type:'month',period:'2026-12'} as Action};const openings=await Promise.all([post(one.child,open),post(two.child,{...open,requestId:'new-month-two'})]);expect(openings.map(r=>r.status).sort()).toEqual([200,409]);const retryKey=openings[0].ok?'new-month-two':'new-month-one';expect((await post(two.child,{...open,requestId:retryKey,revision:repo.read(P).revision})).status).toBe(200);const december=repo.read('2026-12').state.months['2026-12'];expect(december.events).toEqual([]);expect(december.initials).toMatchObject({[A]:1500,'r:em':null});expect(Object.keys(repo.read().state.months)).toHaveLength(2);
     expect(december.occurrences.map(o=>o.id)).toEqual(['google:2026-12']);
-    expect(december.lines.map(l=>l.id)).toEqual(examples().base.map(l=>l.id));
+    expect(december.lines.map(l=>l.id)).toEqual([...examples().base.map(l=>l.id),'occ:google:2026-12']);
+    const remove:Command={period:'2026-12',requestId:'remove-google',revision:repo.read().revision,action:{type:'removeLine',id:'occ:google:2026-12'}};
+    expect((await post(one.child,remove)).status).toBe(200);
     const reminder:Command={period:'2026-12',requestId:'reminder-one',revision:repo.read().revision,action:{type:'occurrence',mode:'add',id:'google:2026-12'}};
     const additions=await Promise.all([post(one.child,reminder),post(two.child,{...reminder,requestId:'reminder-two'})]);
     expect(additions.map(r=>r.status).sort()).toEqual([200,409]);

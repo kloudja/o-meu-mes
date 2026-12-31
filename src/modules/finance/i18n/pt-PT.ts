@@ -63,7 +63,7 @@ export const screenDescriptions = {
   accounts: 'Saldos atuais e compromissos por banco.',
   savings: 'Dinheiro separado por finalidade.',
   categories: 'As categorias arquivadas saem das novas seleções e continuam no histórico.',
-  recurring: 'Lembretes para não deixar passar subscrições e obrigações.',
-  base: 'O ponto de partida dos próximos meses.',
+  recurring: 'Despesas mensais ou anuais que entram automaticamente no plano do mês devido.',
+  base: 'O ponto de partida do mês atual e dos próximos meses.',
   settings: 'Contas e partilha deste espaço.',
 };

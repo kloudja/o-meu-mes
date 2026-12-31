@@ -73,3 +73,10 @@ Foi acrescentado apenas o comando de metadados `reserve`: finalidade e conta pri
 ## Sugestões de transferências — ajuste de 03/11/2026
 
 Consulta pura `accountFunding`: para cada conta principal calcular falta e excedente depois dos seus compromissos atuais. O excedente elegível é distribuído pelos destinos em falta, na ordem das contas, consumindo apenas a disponibilidade simulada. A sugestão identifica origem/destino/montante e conserva a parte não coberta. Não grava eventos e não muda a validação das transferências manuais. Origens desconhecidas/restritas/arquivadas e poupanças ficam excluídas; compromissos sem conta suspendem a distribuição. Testes e referência de consulta em `CONTAS_TRANSFERENCIAS.md`.
+
+## Modelo Base no mês aberto, recorrentes automáticos e eliminação de meses — ajuste de 31/12/2026
+
+- `newMonth` e `syncMonthPlan` aplicam definições em falta de `base` e de `recurring` ativos devidos no período (criando linha `occ:<defId>:<period>` com `dueDate` e ocorrência `linked`, sem duplicar nem restaurar linhas removidas manualmente).
+- Novas linhas no Modelo Base (`line` com `target: 'base'` e ID novo) e definições recorrentes criadas ou reativadas devidas no período aberto entram automaticamente no mês aberto e acionam `syncAutoSavings`, sem alterar meses anteriores nem snapshots guardados.
+- `deleteRecurring` retira a definição do catálogo ativo (soft-delete em SQLite preservando chaves estrangeiras históricas) e dispensa eventuais ocorrências `open` órfãs no mês aberto.
+- `deleteMonth` elimina atomicamente todos os registos do período selecionado (reutilizando `privacy_gate ('purge')` em esquema `v9`, sem alterar `receipts`, catálogos, Modelo Base ou restantes meses), permitindo recriar posteriormente o mesmo período.
